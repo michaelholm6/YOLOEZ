@@ -18,13 +18,13 @@ authors:
 affiliations:
   - index: 1
     name: Purdue University, United States
-date: 13 October 2026
+date: 14 December 2026
 bibliography: paper.bib
 ---
 
 # Summary
 
-YOLOEZ is an open-source, cross-platform desktop application that provides a complete, no-code pipeline for developing and deploying YOLO11 (You Only Look Once) [@Jocher_Ultralytics_YOLO_2023] computer vision models. The application guides users through three independent workflows: dataset labeling, model training, and inference. All functionality is exposed through a graphical interface built with PyQt5 [@pyqt5], eliminating the need for command-line interaction or Python programming. YOLOEZ supports both bounding-box object detection and polygon-based instance segmentation tasks, and is distributed as a standalone executable for Windows and Linux that requires no Python installation.
+YOLOEZ is an open-source, cross-platform desktop application that provides a complete, no-code pipeline for developing and deploying YOLO11 (You Only Look Once) [@Jocher_Ultralytics_YOLO_2023] computer vision models. The application guides users through three independent workflows, including dataset labeling, model training, and inference. All functionality is exposed through a graphical interface built with PyQt5 [@pyqt5], eliminating the need for command-line interaction or Python programming. YOLOEZ supports both bounding-box object detection and polygon-based instance segmentation tasks, and is distributed as a standalone executable for Windows and Linux that requires no Python installation.
 
 # Statement of Need
 
@@ -76,7 +76,7 @@ YOLOEZ is organized around three independent workflows, each implemented as a se
 
 Ultralytics supplies the model definitions and the training and inference routines; the remaining functionality is implemented in YOLOEZ: augmentation with coordinate-consistent label transforms, area-of-interest masking, bootstrap labeling, the interactive annotation editors, automatic task inference, live training visualization, and result browsing. YOLOEZ is distributed as standalone Windows and Linux executables built with PyInstaller, and can also be built and run directly from source.
 
-**Labeling workflow:** Users select a folder of images and optionally provide a pre-trained YOLO model for bootstrap labeling, where the model generates an initial set of labels that the user then corrects rather than creating them all from scratch. An area-of-interest (AOI) mask, drawn as a polygon, blacks out irrelevant image regions before annotation begins, reducing the labeling burden for images with large uniform backgrounds or many instances of the object of interest; masked images are then used like any other image throughout training, with no special handling of the blacked-out regions. Users then refine bounding boxes or polygon contours in interactive editors (\autoref{fig:labeling} and \autoref{fig:segmentation}), with undo/redo, lasso selection, and zoom options. Labels are saved in YOLO format alongside the source images.
+**Labeling workflow:** Users select a folder of images and optionally provide a pre-trained YOLO model for bootstrap labeling, where the model generates an initial set of labels that the user then corrects rather than creating them all from scratch. An area-of-interest (AOI) mask, drawn as a polygon, blacks out irrelevant image regions before annotation begins, reducing the labeling burden for images with large uniform backgrounds or many instances of the object of interest; masked images are then used like any other image throughout training, with no special handling of the blacked-out regions. Users then refine bounding boxes or polygon contours in interactive editors (\autoref{fig:labeling} and \autoref{fig:segmentation}), with undo/redo, lasso selection, and zoom. Labels are saved in YOLO format, with image copies, as a training-ready dataset.
 
 ![The labeling workflow's bounding-box editor.\label{fig:labeling}](images/example_labeling.png)
 
@@ -86,21 +86,23 @@ Ultralytics supplies the model definitions and the training and inference routin
 
 ![The training live metrics panel.\label{fig:training}](images/training_panel.png)
 
-**Inference workflow:** Users load a trained `.pt` model and a folder of images, optionally apply an AOI mask, run inference, and browse results in a built-in viewer (\autoref{fig:inference}) before saving annotated images and structured JSON (JavaScript Object Notation) output.
+**Inference workflow:** Users load a trained `.pt` model and a folder of images, optionally apply an AOI mask, and run inference; annotated images and JSON (JavaScript Object Notation) files recording each source image are saved to a new folder per run and opened in a built-in viewer (\autoref{fig:inference}).
 
-![The inference workflow's result viewer; the low confidence score shown reflects a toy five-image training set, not a performance benchmark.\label{fig:inference}](images/example_inference.png)
+![The inference workflow's result viewer; the confidence score shown comes from a toy five-image training set and is not a performance benchmark.\label{fig:inference}](images/example_inference.png)
 
 ## Design decisions
 
 The design of YOLOEZ reflects deliberate trade-offs in favor of accessibility over flexibility, each motivated by the target audience of non-programmers.
 
-**Pre-trained architectures only.** YOLOEZ restricts users to the standard Ultralytics YOLO11 model family (nano through extra-large) and does not expose custom architecture definition. Allowing users to modify network architecture would require understanding of layer types, parameter counts, and GPU memory constraints, which are outside the scope of the intended user. The five size variants span lightweight to high-accuracy configurations.
+**Pre-trained architectures only.** YOLOEZ restricts users to the standard Ultralytics YOLO11 model family (nano through extra-large) and does not expose custom architecture definition, which would require an understanding of layer types and GPU memory constraints.
 
-**No remote training.** YOLOEZ runs training only on the local machine and does not support submitting jobs to a remote GPU server. Configuring SSH (Secure Shell) credentials, remote paths, and job schedulers inside a graphical interface would significantly increase interface complexity for a capability that most target users do not need.
+**Open-ended training.** Rather than asking for an epoch count, YOLOEZ trains until the user stops it and keeps the best checkpoint. With no fixed run length, it replaces Ultralytics' epoch-based learning-rate schedule with one that halves the rate when validation stops improving.
+
+**No remote training.** YOLOEZ runs training only on the local machine and does not support submitting jobs to a remote GPU server. Configuring SSH (Secure Shell) credentials, remote paths, and job schedulers would add considerable interface complexity for a capability most target users do not need.
 
 **Restricted input file types.** Accepted image formats are limited to JPEG, PNG, BMP, and TIFF. This excludes some scientific formats but keeps the label-train-infer pipeline free of format-specific edge cases that would be opaque to non-programmers.
 
-**Automatic task detection.** Rather than asking users to specify whether their dataset is a detection or segmentation dataset, YOLOEZ infers this from the coordinate count in label files. This eliminates one potential misconfiguration error.
+**Automatic task detection.** Rather than asking whether a dataset is for detection or segmentation, YOLOEZ infers this from the coordinate count in its label files, removing one potential misconfiguration.
 
 **Rotation augmentation disabled for detection.** YOLO detection labels encode axis-aligned bounding boxes. Applying arbitrary rotation augmentation to detection data would produce boxes that no longer tightly bound the rotated objects, so the rotation option is automatically disabled and hidden when a detection dataset is loaded.
 
@@ -108,15 +110,17 @@ The design of YOLOEZ reflects deliberate trade-offs in favor of accessibility ov
 
 YOLOEZ was developed at Purdue University and has been applied in structural health monitoring research. A study by the present authors used YOLOEZ to train a YOLO11 segmentation model, from only 20 labeled images, to detect micro-scale cracks in scanning electron microscope images of additively manufactured tungsten, achieving results competitive with a classical morphological baseline tuned across 780 parameter combinations [@holm2026smasis].
 
+Use has since extended beyond the authors. Release builds have been downloaded more than 100 times, and researchers in other Purdue research groups have filed bug reports and feature requests on the public issue tracker, including a report that led to a correction in how training data are augmented and a request to compare predicted segmentation masks against reference masks during inference.
+
 # Open-Source Software Practices
 
-YOLOEZ (v0.7.0) follows established open-source practices: a 1,700-line pytest [@pytest] and pytest-qt [@pytestqt] suite reaching 74% coverage exercises all three workflows against a synthetic dataset in headless mode, and continuous integration runs on Ubuntu and Windows via GitHub Actions, enforcing Black formatting and generating coverage reports on every push. The repository includes CONTRIBUTING.md, CODE_OF_CONDUCT.md, and a labeled issue tracker. The software has been under public development since August 2025, with seven public releases, and is licensed under AGPL-3.0, matching the license of the Ultralytics YOLO dependency it builds on.
+YOLOEZ (v0.8.0) follows established open-source practices: a 4,000-line pytest [@pytest] and pytest-qt [@pytestqt] suite reaching 85% coverage exercises all three workflows against a synthetic dataset in headless mode, and continuous integration runs on Ubuntu and Windows via GitHub Actions, enforcing Black formatting on every push. The repository includes CONTRIBUTING.md, CODE_OF_CONDUCT.md, and a labeled issue tracker. The software has been under public development since August 2025, with eight public releases, and is licensed under AGPL-3.0, matching the license of the Ultralytics YOLO dependency it builds on.
 
 # AI Usage Disclosure
 
 Generative AI tools were used in three areas of this work:
 
-- **Code:** GitHub Copilot (version 1.24.0) was used for inline code completion assistance during software development. Claude (Anthropic; Claude Sonnet 5 and Claude Opus 5.5) was additionally used for targeted source changes and continuous integration workflow configuration. All generated code was reviewed, tested, and validated by the authors before inclusion.
+- **Code:** GitHub Copilot (version 1.24.0) was used for inline code completion assistance during software development. Claude (Anthropic; Claude Sonnet 5 and Claude Opus 5.5) was additionally used for a pre-release code review and the resulting bug fixes and refactoring, for writing a substantial part of the automated test suite, and for continuous integration workflow configuration. All generated code was reviewed, tested, and validated by the authors before inclusion.
 
 - **Paper and documentation:** Claude was used to assist with drafting paper text, writing source code docstrings, and drafting repository documentation. All AI-assisted text was reviewed and edited by the authors.
 
