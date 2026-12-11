@@ -61,7 +61,7 @@ The severity of the response will be proportional to the violation.
 
 ## Reporting
 
-If you experience or witness unacceptable behavior, please report it by contacting the project maintainer directly.
+If you experience or witness unacceptable behavior, please report it by emailing the project maintainer, Michael Holm, at [holm3@purdue.edu](mailto:holm3@purdue.edu).
 
 All reports will be reviewed and handled confidentially and respectfully.
 
