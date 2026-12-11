@@ -12,12 +12,13 @@ The project was developed at **Purdue University** and is published as open-sour
 These are the authors of the YOLOEZ software and its accompanying paper, listed in author order.
 
 - **Michael Holm** (first author)  
-  Purdue University  
+  School of Mechanical Engineering, Purdue University, West Lafayette, IN, USA  
   ORCID: [0009-0002-8353-5694](https://orcid.org/0009-0002-8353-5694)  
   Project creator and primary maintainer
 
 - **Guang Lin**  
-  Purdue University  
+  School of Mechanical Engineering, Purdue University, West Lafayette, IN, USA  
+  Department of Mathematics, Purdue University, West Lafayette, IN, USA  
   ORCID: [0000-0002-0976-1987](https://orcid.org/0000-0002-0976-1987)  
   Project supervision and research direction
 
