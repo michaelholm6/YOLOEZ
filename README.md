@@ -357,7 +357,7 @@ Every release is archived on Zenodo. The concept DOI [10.5281/zenodo.23065708](h
 ```bibtex
 @software{holm_yoloez,
   author = {Holm, Michael and Lin, Guang},
-  title  = {{YOLOEZ: A no-code GUI application for end-to-end YOLO model development}},
+  title  = {{YOLOEZ: A Graphical Interface for Data Labeling, Training, and Inference with YOLO}},
   year   = {2026},
   doi    = {10.5281/zenodo.23065708},
   url    = {https://github.com/michaelholm6/YOLOEZ}

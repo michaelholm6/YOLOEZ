@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "YOLOEZ: A no-code GUI application for end-to-end YOLO model development"
+title: "YOLOEZ: A Graphical Interface for Data Labeling, Training, and Inference with YOLO"
 abstract: >-
   YOLOEZ is an open-source, cross-platform desktop application providing a
   complete no-code pipeline for developing and deploying YOLO11 computer vision
