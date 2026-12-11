@@ -24,11 +24,9 @@ class ChoiceDialog(QtWidgets.QDialog):
 
         main_layout = QtWidgets.QVBoxLayout(self)
 
-        # Main label
         label = QtWidgets.QLabel("What would you like to do?")
         main_layout.addWidget(label)
 
-        # Button row
         button_layout = QtWidgets.QHBoxLayout()
 
         def make_button_with_icon(text, tooltip):
@@ -74,7 +72,6 @@ class ChoiceDialog(QtWidgets.QDialog):
 
         main_layout.addLayout(button_layout)
 
-        # Checkbox row
         h_layout = QtWidgets.QHBoxLayout()
         self.checkbox = QtWidgets.QCheckBox()
         self.checkbox_label = make_label_with_tooltip(
@@ -88,7 +85,6 @@ class ChoiceDialog(QtWidgets.QDialog):
 
         main_layout.addLayout(h_layout)
 
-        # Signals
         self.label_button.clicked.connect(lambda: self.set_choice("label"))
         self.train_button.clicked.connect(lambda: self.set_choice("train"))
         self.use_button.clicked.connect(lambda: self.set_choice("use"))
@@ -105,14 +101,13 @@ class ChoiceDialog(QtWidgets.QDialog):
     def set_choice(self, choice):
         """Record the chosen workflow and close the dialog."""
         self.chosen = choice
-        self.accept()  # close dialog
+        self.accept()
 
 
 def main():
     """Show the choice dialog and dispatch to the selected workflow."""
     app = ensure_app()
 
-    # Normal screen resolution check
     screen = app.primaryScreen()
     if screen is None:
         return
@@ -134,7 +129,6 @@ def main():
     chosen = dialog.chosen
     suppress_instructions = dialog.checkbox.isChecked()
 
-    # Run the workflow without showing GUI
     if chosen == "label":
         run_labeling_workflow(suppress_instructions=suppress_instructions)
     elif chosen == "train":
