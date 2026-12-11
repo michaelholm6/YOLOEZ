@@ -6,7 +6,7 @@ import os
 from utils import show_error_window, show_instructions
 from training_workflow.apply_augmentations import augment_yolo_dataset
 from training_workflow.create_yaml import create_yaml
-from training_workflow.train_model import run_training
+from training_workflow.train_model import check_previous_model, run_training
 from training_workflow.get_user_inputs_training import get_training_inputs
 from training_workflow.dataset_chooser import split_dataset
 import shutil
@@ -47,54 +47,66 @@ def run_training_workflow(suppress_instructions=False, test_inputs=None):
     previous_model_path = inputs.get("prev_model_path", None)
     image_paths = inputs.get("image_paths")
 
-    dataset_path = split_dataset(
-        dataset_path, train_split=split, image_paths=image_paths
-    )
-    if dataset_path is None:
-        # split_dataset has already told the user what went wrong.
-        return None
+    # Checked before any data is prepared, so a model that cannot continue on
+    # this dataset is reported straight away rather than after augmentation.
+    if previous_model_path:
+        problem = check_previous_model(previous_model_path, task)
+        if problem:
+            show_error_window(problem, title="Cannot Continue Training")
+            return None
 
-    augmented_path = os.path.join(tempfile.gettempdir(), "augmented_dataset")
-    # Clear it first so augmented images from an earlier run are not trained on.
-    shutil.rmtree(augmented_path, ignore_errors=True)
-
-    augment_yolo_dataset(
-        dataset_path,
-        augs,
-        augmented_path,
-        number_of_augs,
-        task=task,
-    )
-
-    # Images whose labels do not match the task are skipped during augmentation.
-    # If that leaves either split empty, YOLO would fail later with an error
-    # that says nothing about the cause, so stop here with a clear message.
-    counts = _count_split_images(augmented_path)
-    if counts["train"] == 0 or counts["val"] == 0:
-        show_error_window(
-            "The prepared dataset is empty, so training cannot start."
-            + "\n\n"
-            + f"Usable training images: {counts['train']}\n"
-            + f"Usable validation images: {counts['val']}\n\n"
-            + "Every image needs a YOLO label file matching the detected "
-            + f"task ('{task}').",
-            title="No Usable Training Data",
-        )
-        _clean_temp_dataset(dataset_path)
-        return None
-
-    yaml_file = create_yaml(tempfile.gettempdir())
-
-    if not suppress_instructions:
-        show_instructions(
-            "Dataset preparation complete!\n\n"
-            "The training process will now begin using the specified parameters.\n\n"
-            "This may take some time depending on your hardware and dataset size.\n\n"
-            "There will be two plots in the next screen. It may take some time for data to start appearing on them, depending on your dataset size, model size, and hardware capabilities.\n\n"
-            "You can hover over points in the plots to see exact values."
-        )
-
+    # Each run works in its own temporary folder, holding the split dataset,
+    # the augmented dataset and the YAML, so two runs at once cannot overwrite
+    # each other's data.
+    run_dir = tempfile.mkdtemp(prefix="yoloez_")
     try:
+        dataset_path = split_dataset(
+            dataset_path,
+            train_split=split,
+            image_paths=image_paths,
+            output_dir=os.path.join(run_dir, "yolo_dataset"),
+        )
+        if dataset_path is None:
+            # split_dataset has already told the user what went wrong.
+            return None
+
+        augmented_path = os.path.join(run_dir, "augmented_dataset")
+        augment_yolo_dataset(
+            dataset_path,
+            augs,
+            augmented_path,
+            number_of_augs,
+            task=task,
+        )
+
+        # Images whose labels do not match the task are skipped during
+        # augmentation.  If that leaves either split empty, YOLO would fail
+        # later with an error that says nothing about the cause, so stop here
+        # with a clear message.
+        counts = _count_split_images(augmented_path)
+        if counts["train"] == 0 or counts["val"] == 0:
+            show_error_window(
+                "The prepared dataset is empty, so training cannot start."
+                + "\n\n"
+                + f"Usable training images: {counts['train']}\n"
+                + f"Usable validation images: {counts['val']}\n\n"
+                + "Every image needs a YOLO label file matching the detected "
+                + f"task ('{task}').",
+                title="No Usable Training Data",
+            )
+            return None
+
+        yaml_file = create_yaml(run_dir)
+
+        if not suppress_instructions:
+            show_instructions(
+                "Dataset preparation complete!\n\n"
+                "The training process will now begin using the specified parameters.\n\n"
+                "This may take some time depending on your hardware and dataset size.\n\n"
+                "There will be two plots in the next screen. It may take some time for data to start appearing on them, depending on your dataset size, model size, and hardware capabilities.\n\n"
+                "You can hover over points in the plots to see exact values."
+            )
+
         results = run_training(
             yaml_file,
             model_save_dir,
@@ -103,9 +115,9 @@ def run_training_workflow(suppress_instructions=False, test_inputs=None):
             prev_model_path=previous_model_path,
         )
     finally:
-        # Always clear the temporary dataset, even when training failed, so it
-        # cannot contaminate the next run.
-        _clean_temp_dataset(dataset_path)
+        # Always remove the run's folder, even when a step failed, so it does
+        # not linger in the temp folder.
+        shutil.rmtree(run_dir, ignore_errors=True)
 
     if results is None:
         # run_training has already reported the failure.
@@ -119,20 +131,6 @@ def run_training_workflow(suppress_instructions=False, test_inputs=None):
         )
 
     return results
-
-
-def _clean_temp_dataset(dataset_path):
-    """Remove the temporary dataset, its augmented copies and the generated YAML."""
-    temp_root = os.path.split(dataset_path)[0]
-
-    dataset_yaml_path = os.path.join(temp_root, "dataset.yaml")
-    if os.path.exists(dataset_yaml_path):
-        os.remove(dataset_yaml_path)
-
-    for name in ("augmented_dataset", "yolo_dataset"):
-        path = os.path.join(temp_root, name)
-        if os.path.exists(path):
-            shutil.rmtree(path, ignore_errors=True)
 
 
 def _count_split_images(dataset_root):

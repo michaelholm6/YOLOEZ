@@ -1898,6 +1898,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "albumentations" },
     { name = "opencv-python" },
+    { name = "psutil" },
     { name = "pyqtgraph" },
     { name = "scikit-learn" },
     { name = "torch" },
@@ -1922,6 +1923,7 @@ requires-dist = [
     { name = "black", marker = "extra == 'dev'", specifier = ">=26.1.0" },
     { name = "opencv-python", specifier = ">=4.13.0.90" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.0.0" },
+    { name = "psutil", specifier = ">=7.2.2" },
     { name = "pyinstaller", marker = "extra == 'dev'", specifier = ">=6.18.0" },
     { name = "pyqt5", marker = "extra == 'dev'", specifier = ">=5.15.11" },
     { name = "pyqtgraph", specifier = ">=0.14.0" },

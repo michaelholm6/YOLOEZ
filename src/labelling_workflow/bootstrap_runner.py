@@ -5,29 +5,47 @@
 from ultralytics import YOLO
 import numpy as np
 import cv2
-from utils import show_error_window
+from utils import SUPPORTED_MODEL_TASKS, show_error_window, unsupported_task_message
+
+# The annotation mode each dataset task is labelled in.
+ANNOTATION_MODE_FOR_DATASET_TASK = {
+    "detection": "bounding_box",
+    "segmentation": "segmentation",
+}
 
 
-def extract_clean_contours_from_mask(mask):
+def annotation_mode_for_task(task):
+    """Return the annotation mode for an Ultralytics task name, or None if YOLOEZ does not support it."""
+    return ANNOTATION_MODE_FOR_DATASET_TASK.get(SUPPORTED_MODEL_TASKS.get(task))
+
+
+def polygon_to_contour(polygon, image_shape):
+    """Convert an (N, 2) float polygon in image pixels to an (N, 1, 2) int32 contour.
+
+    Points are rounded and clipped to the image, and consecutive duplicates that
+    rounding creates are dropped. Returns None when the polygon encloses no
+    area, as with fewer than three points or points along one line.
     """
-    mask: uint8 binary image (0 or 255)
-    returns: list of well-ordered OpenCV contours
-    """
+    points = np.asarray(polygon, dtype=np.float64).reshape(-1, 2)
+    if len(points) == 0:
+        return None
 
-    # 1. Morphological cleanup (critical for cracks)
-    kernel = np.ones((3, 3), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    h, w = image_shape[:2]
+    points = np.rint(points)
+    points[:, 0] = np.clip(points[:, 0], 0, w - 1)
+    points[:, 1] = np.clip(points[:, 1], 0, h - 1)
+    points = points.astype(np.int32)
 
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    keep = np.ones(len(points), dtype=bool)
+    keep[1:] = np.any(points[1:] != points[:-1], axis=1)
+    points = points[keep]
+    if len(points) > 1 and np.array_equal(points[0], points[-1]):
+        points = points[:-1]
 
-    clean_contours = []
-    for cnt in contours:
-        if len(cnt) < 5:
-            continue  # too small / degenerate
-        clean_contours.append(cnt)
-
-    return clean_contours
+    contour = points.reshape(-1, 1, 2)
+    if len(points) < 3 or cv2.contourArea(contour) == 0:
+        return None
+    return contour
 
 
 def run_yolo_on_crops(
@@ -43,27 +61,33 @@ def run_yolo_on_crops(
 
     Returns:
         Dict {image_path: list of OpenCV contours (each shape (N,1,2) int32)}.
+        The dict is empty when the model's task is unsupported or does not
+        match annotation_mode; an error is shown and labelling continues
+        without bootstrapped annotations.
     """
 
     model = YOLO(model_path)
 
-    model_type = getattr(model.model, "model_type", None)
-    if model_type is None:
-        if hasattr(model.model, "masks") or "Seg" in type(model.model).__name__:
-            model_type = "segmentation"
-        else:
-            model_type = "bounding_box"
+    task = getattr(model, "task", None)
+    model_type = annotation_mode_for_task(task)
 
-    if model_type == "segmentation" and annotation_mode != "segmentation":
+    if model_type is None:
         show_error_window(
-            f"Bootstrapping YOLO model is segmentation but annotation_mode='{annotation_mode}'",
+            unsupported_task_message(task, "bootstrapping model")
+            + "\n\nLabelling will continue without bootstrapped annotations.",
+            title="Unsupported Model Type",
+        )
+        return {}
+
+    if model_type != annotation_mode:
+        show_error_window(
+            f"The bootstrapping model produces {model_type.replace('_', ' ')} "
+            f"annotations, but the annotation mode is "
+            f"{annotation_mode.replace('_', ' ')}.\n\n"
+            "Labelling will continue without bootstrapped annotations.",
             title="Model Type Mismatch",
         )
-    elif model_type == "bounding_box" and annotation_mode != "bounding_box":
-        show_error_window(
-            f"Bootstrapping YOLO model is bounding_box but annotation_mode='{annotation_mode}'",
-            title="Model Type Mismatch",
-        )
+        return {}
 
     results_dict = {}
 
@@ -73,26 +97,22 @@ def run_yolo_on_crops(
         contours_list = []
 
         if annotation_mode == "segmentation":
-            if result.masks is None or result.boxes is None:
+            if result.masks is None:
                 results_dict[img_path] = []
                 continue
 
-            masks = result.masks.data.cpu().numpy()
-            confs = result.boxes.conf.cpu().numpy()
-            orig_h, orig_w = result.orig_shape
+            # masks.xy holds polygons already mapped back to the original
+            # image, accounting for the letterbox padding the model input had.
+            # masks.data is at the padded model resolution, so resizing it
+            # straight to the image size shifts non-square images.
+            for polygon in result.masks.xy:
+                contour = polygon_to_contour(polygon, img.shape)
+                if contour is not None:
+                    contours_list.append(contour)
 
-            for mask, conf in zip(masks, confs):
-                binary = (mask > 0.5).astype(np.uint8) * 255
-                binary = cv2.resize(
-                    binary, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST
-                )
-
-                contours = extract_clean_contours_from_mask(binary)
-                contours_list.extend(contours)
-
-        else:  # bounding box mode
+        else:
             if result.boxes is not None:
-                for box, conf in zip(result.boxes.xyxy, result.boxes.conf):
+                for box in result.boxes.xyxy:
                     x1, y1, x2, y2 = map(int, box)
                     contour = np.array(
                         [[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.int32

@@ -36,6 +36,7 @@ dependencies = [
     # Core runtime dependencies
     "albumentations>=2.0.8",
     "opencv-python>=4.13.0.90",
+    "psutil>=7.2.2",
     "pyqtgraph>=0.14.0",
     "scikit-learn>=1.8.0",
     "ultralytics>=8.4.6",

@@ -3,6 +3,7 @@
 # Developed at Purdue University
 
 from ultralytics import YOLO
+from ultralytics.utils.files import increment_path
 import os
 from utils import show_error_window, show_instructions
 from labelling_workflow.area_of_interest_marking import annotate_images
@@ -19,7 +20,7 @@ def run_inference_workflow(
     Main method for performing inference with a trained YOLO model.
 
     Args:
-        trained_model_path (str): Path to the trained YOLO .pt/.pth model file.
+        trained_model_path (str): Path to the trained YOLO .pt model file.
         suppress_instructions (bool): If True, skips showing instructions to the user.
     """
     if test_inputs is None:
@@ -65,7 +66,6 @@ def run_inference_workflow(
             f"Preprocessing complete! {len(cropped_images)} image(s) ready for inference.\n\n"
         )
 
-    # --- Step 3: Load trained model ---
     trained_model_path = inputs["YOLO_model"]
 
     model = YOLO(trained_model_path)
@@ -74,21 +74,45 @@ def run_inference_workflow(
 
     os.makedirs(save_path, exist_ok=True)
 
-    result_images = run_yolo_inference(
-        model, cropped_images, save_path, inputs["YOLO_confidence"]
+    # Each run gets its own folder, numbered the way training numbers its runs
+    # (YOLO_EZ_inference, YOLO_EZ_inference2, ...), so results from different
+    # runs never mix.  Creating it now reserves the name.
+    run_folder = str(
+        increment_path(os.path.join(save_path, "YOLO_EZ_inference"), mkdir=True)
     )
 
+    result_images = run_yolo_inference(
+        model, cropped_images, run_folder, inputs["YOLO_confidence"]
+    )
+
+    # run_yolo_inference raises on failure, so fewer results means the user
+    # cancelled partway through.
+    cancelled = len(result_images) < len(cropped_images)
+
     if not suppress_instructions:
-        show_instructions(
-            "The inference process is complete! You will now be shown the results.\n\n"
-        )
+        if cancelled:
+            show_instructions(
+                f"Inference was cancelled after {len(result_images)} of "
+                f"{len(cropped_images)} image(s). You will now be shown the "
+                "results that were saved.\n\n"
+            )
+        else:
+            show_instructions(
+                "The inference process is complete! You will now be shown the results.\n\n"
+            )
 
     if test_inputs is None:
         view_images(result_images)
 
     if not suppress_instructions:
+        if cancelled:
+            summary = (
+                "Inference was cancelled.\n\n"
+                f"{len(result_images)} of {len(cropped_images)} image(s) were "
+                "processed before cancelling.\n\n"
+            )
+        else:
+            summary = "Inference complete!\n\n"
         show_instructions(
-            "Inference complete!\n\n"
-            f"Results saved to: {save_path}\n\n"
-            "YOLOEZ will now close."
+            f"{summary}Results saved to: {run_folder}\n\nYOLOEZ will now close."
         )

@@ -1,5 +1,5 @@
 """
-YOLOEZ — A streamlined GUI workflow for training and deploying YOLO models.
+YOLOEZ: A streamlined GUI workflow for training and deploying YOLO models.
 
 Copyright (C) 2026 Michael Holm
 Developed at Purdue University
@@ -74,6 +74,44 @@ def _qt_message_handler(_msg_type, _context, message):
 
 qInstallMessageHandler(_qt_message_handler)
 
+_handling_uncaught_exception = False
+
+
+def _handle_uncaught_exception(exc_type, exc_value, exc_tb):
+    """Report an exception nothing caught, then exit with code 1.
+
+    Installed as sys.excepthook.  PyQt5 calls it for exceptions raised inside
+    Qt slots and event handlers; with the default hook it aborts the process
+    through qFatal without showing anything, and the try/except around main()
+    never sees those exceptions because they do not propagate out of exec_().
+    """
+    global _handling_uncaught_exception
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+        return
+
+    details = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+    print(details, file=sys.stderr)
+
+    # The error dialog runs its own event loop, so a slot that raises while it
+    # is open, or a failure in the dialog itself, would come back here.  Those
+    # are printed only; the outer call still exits once its dialog closes.
+    if _handling_uncaught_exception:
+        return
+    _handling_uncaught_exception = True
+    try:
+        show_error_window(
+            "An unexpected error occurred and YOLOEZ has to close.\n\n"
+            f"{exc_type.__name__}: {exc_value}\n\n"
+            'Click "Show Details..." for the full traceback.',
+            title="Unhandled Exception",
+            details=details,
+        )
+    except Exception:
+        traceback.print_exc()
+    finally:
+        sys.exit(1)
+
 
 def main(test_mode: bool = False) -> int:
     """Application entry point.  Returns the QApplication exit code.
@@ -84,14 +122,21 @@ def main(test_mode: bool = False) -> int:
     if test_mode:
         return 0
 
-    # One QApplication for the whole process.  YOLO_EZ.main() reuses this
-    # instance; each workflow runs its own blocking loop and returns when done,
-    # so there is no event loop left to run once it comes back.  ensure_app
-    # holds the reference: an unreferenced QApplication is garbage collected,
-    # and the next widget construction then aborts.
-    ensure_app()
+    # The hook covers the run only; the previous one comes back on return so
+    # a caller that keeps going, such as the test suite, is left as it was.
+    previous_excepthook = sys.excepthook
+    sys.excepthook = _handle_uncaught_exception
+    try:
+        # One QApplication for the whole process.  YOLO_EZ.main() reuses this
+        # instance; each workflow runs its own blocking loop and returns when
+        # done, so there is no event loop left to run once it comes back.
+        # ensure_app holds the reference: an unreferenced QApplication is
+        # garbage collected, and the next widget construction then aborts.
+        ensure_app()
 
-    YOLO_EZ_main()
+        YOLO_EZ_main()
+    finally:
+        sys.excepthook = previous_excepthook
 
     return 0
 

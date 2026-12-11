@@ -7,10 +7,15 @@ from PyQt5 import QtWidgets, QtGui, QtCore
 import cv2
 from utils import ensure_app, make_label_with_tooltip, read_image
 from training_workflow.apply_augmentations import detect_label_format
+from image_folder_preview import IMAGE_EXTENSIONS, ImageFolderPreviewMixin
 
 
-class YOLOTrainingDialog(QtWidgets.QDialog):
+class YOLOTrainingDialog(ImageFolderPreviewMixin, QtWidgets.QDialog):
     """Dialog that collects all parameters needed before the training workflow begins."""
+
+    preview_placeholder = "No Dataset Selected"
+    no_images_text = "No valid images found."
+    folder_dialog_title = "Select Training Dataset"
 
     def __init__(self):
         super().__init__()
@@ -36,8 +41,8 @@ class YOLOTrainingDialog(QtWidgets.QDialog):
 
         apply_transforms_label = make_label_with_tooltip(
             "Apply Data Augmentations:",
-            "Data augmentations help improve model robustness by artificially increasing dataset diversity. Select the augmentations you want to apply during training.\
-Baiscally this will create more images from your existing ones by applying these transformations, and use those images for training.",
+            "Data augmentations help improve model robustness by artificially increasing dataset diversity. Select the augmentations you want to apply during training. "
+            "Basically, this will create more images from your existing ones by applying these transformations, and use those images for training.",
         )
         left_layout.addWidget(apply_transforms_label)
         self.transform_options = [
@@ -78,41 +83,13 @@ Baiscally this will create more images from your existing ones by applying these
             if text == "Rotate":
                 self.rotate_container = container
 
-        self.remove_image_button = QtWidgets.QPushButton("Remove Image")
-        self.remove_image_button.setStyleSheet("""
-            QPushButton {
-                background-color: #d32f2f;
-                color: white;
-                border-radius: 6px;
-                padding: 8px 16px;
-                font-size: 14pt;
-            }
-            QPushButton:hover { background-color: #b71c1c; }
-            QPushButton:pressed { background-color: #8e0000; }
-            QPushButton:disabled { background-color: #cccccc; color: #666666; }
-        """)
-        self.remove_image_button.setVisible(False)
-
-        # Wrap in container to reserve space in layout
-        self.remove_image_container = QtWidgets.QWidget()
-        remove_layout = QtWidgets.QHBoxLayout(self.remove_image_container)
-        remove_layout.setContentsMargins(0, 0, 0, 0)
-        remove_layout.addWidget(self.remove_image_button)
-        self.remove_image_button.setSizePolicy(
-            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
-        )
-
-        # Fix container height so layout never jumps
-        self.remove_image_container.setFixedHeight(
-            self.remove_image_button.sizeHint().height()
-        )
-
         self.update_transform_visibility()
 
         aug_layout = QtWidgets.QHBoxLayout()
         aug_label_container = make_label_with_tooltip(
             "Augmentations per image:",
-            "Set how many augmented versions of each image to generate.",
+            "Set how many augmented versions of each training image to generate. "
+            "Validation images are never augmented.",
         )
         self.aug_spin = QtWidgets.QSpinBox()
         self.aug_spin.setMinimum(1)
@@ -124,8 +101,8 @@ Baiscally this will create more images from your existing ones by applying these
 
         model_label_container = make_label_with_tooltip(
             "YOLO Model Size:",
-            "Select the model size (nano, small, medium, large, extra-large) to train. Larger models are typically more accurate but require more computational resources. Choosing a model that is larger\
-than what your hardware can handle can lead to unexplained crashes during training.",
+            "Select the model size (nano, small, medium, large, extra-large) to train. Larger models are typically more accurate but require more computational resources. Choosing a model that is larger "
+            "than what your hardware can handle can lead to unexplained crashes during training.",
         )
         left_layout.addWidget(model_label_container)
         self.model_combo = QtWidgets.QComboBox()
@@ -134,8 +111,8 @@ than what your hardware can handle can lead to unexplained crashes during traini
 
         split_container = make_label_with_tooltip(
             "Train/Test Split (% for training):",
-            "Specify the fraction of images used for training. The rest will be used for validation. Validation is a set that's not seen during training and is used to evaluate model performance throughout the training process.\
-A typical split is 80% for training and 20% for validation.",
+            "Specify the fraction of images used for training. The rest will be used for validation. Validation is a set that's not seen during training and is used to evaluate model performance throughout the training process. "
+            "A typical split is 80% for training and 20% for validation.",
         )
         self.split_spin = QtWidgets.QSpinBox()
         self.split_spin.setMinimum(1)
@@ -170,11 +147,12 @@ A typical split is 80% for training and 20% for validation.",
         left_layout.addWidget(self.save_path_edit)
         left_layout.addWidget(self.browse_save_button)
         self.dataset_path_edit.textChanged.connect(self.update_run_button_state)
+        # Browse fills the image list itself.  A typed or pasted folder is
+        # scanned once the user finishes editing the field, rather than on every
+        # keystroke, since the scan walks subfolders and reads every label.
+        self.dataset_path_edit.editingFinished.connect(self.sync_image_folder)
         self.save_path_edit.textChanged.connect(self.update_run_button_state)
-        self.browse_dataset_button.clicked.connect(
-            lambda: self.update_run_button_state()
-        )
-        self.browse_save_button.clicked.connect(lambda: self.update_run_button_state())
+        self.prev_model_edit.textChanged.connect(self.update_run_button_state)
 
         run_container = QtWidgets.QWidget()
         run_layout = QtWidgets.QVBoxLayout(run_container)
@@ -216,69 +194,19 @@ A typical split is 80% for training and 20% for validation.",
         left_container.setLayout(left_layout)
         left_container.setMinimumWidth(400)
 
-        right_layout = QtWidgets.QVBoxLayout()
-        self.image_preview = QtWidgets.QLabel("No Dataset Selected")
-        self.image_preview.setAlignment(QtCore.Qt.AlignCenter)
-        self.image_preview.setStyleSheet("background-color: #eee; font-size: 16pt;")
-        self.image_preview.setSizePolicy(
-            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored
+        right_container = self.build_image_preview(
+            self.dataset_path_edit,
+            preview_style="background-color: #eee; font-size: 16pt;",
+            preview_size_policy=QtWidgets.QSizePolicy.Ignored,
         )
-        self.image_preview.setScaledContents(False)
-        right_layout.addWidget(self.remove_image_container)
-        right_layout.addWidget(self.image_preview)
-
-        self.image_index_label = QtWidgets.QLabel("Image 0/0")
-        self.image_index_label.setAlignment(QtCore.Qt.AlignCenter)
-
-        font = self.image_index_label.font()
-        font.setPointSize(14)
-        self.image_index_label.setFont(font)
-
-        self.image_index_label.setSizePolicy(
-            QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed
-        )
-
-        # Container that always occupies space
-        self.image_index_container = QtWidgets.QWidget()
-        index_layout = QtWidgets.QVBoxLayout(self.image_index_container)
-        index_layout.setContentsMargins(0, 0, 0, 0)
-        index_layout.addWidget(self.image_index_label)
-
-        # Fix height so layout never jumps
-        self.image_index_container.setFixedHeight(
-            self.image_index_label.sizeHint().height()
-        )
-
-        self.image_index_label.setVisible(False)
-
-        right_layout.addWidget(self.image_index_container)
-
-        nav_layout = QtWidgets.QHBoxLayout()
-        self.prev_button = QtWidgets.QPushButton("◀ Previous")
-        self.next_button = QtWidgets.QPushButton("Next ▶")
-        self.prev_button.setEnabled(False)
-        self.next_button.setEnabled(False)
-        nav_layout.addWidget(self.prev_button)
-        nav_layout.addWidget(self.next_button)
-        right_layout.addLayout(nav_layout)
-
-        right_container = QtWidgets.QWidget()
-        right_container.setLayout(right_layout)
 
         main_layout = QtWidgets.QHBoxLayout()
         main_layout.addWidget(left_container)
         main_layout.addWidget(right_container, stretch=1)
         self.setLayout(main_layout)
 
-        self.image_files = []
-        self.current_image_index = -1
-        self._original_pixmap = None
-
         self.browse_dataset_button.clicked.connect(self.browse_dataset)
         self.browse_save_button.clicked.connect(self.browse_save)
-        self.prev_button.clicked.connect(self.show_previous_image)
-        self.next_button.clicked.connect(self.show_next_image)
-        self.remove_image_button.clicked.connect(self.remove_current_image)
         self.run_button.clicked.connect(self.on_run_clicked)
         for cb in self.transform_checkboxes:
             cb.stateChanged.connect(self.disable_rotation_if_detection)
@@ -291,6 +219,11 @@ A typical split is 80% for training and 20% for validation.",
 
     def on_run_clicked(self):
         """Set the close flag and accept the dialog so get_values() can be called."""
+        # A folder typed into the field may not have been scanned yet; if the
+        # scan finds nothing usable, Run is disabled again and the dialog stays.
+        self.sync_image_folder()
+        if not self.run_button.isEnabled():
+            return
         self.close_flag = True
         self.accept()
 
@@ -299,7 +232,7 @@ A typical split is 80% for training and 20% for validation.",
         if getattr(self, "close_flag", False):
             event.accept()
         else:
-            print("Window closed — exiting program.")
+            print("Window closed, exiting program.")
             QtWidgets.QApplication.quit()
             sys.exit(0)
 
@@ -325,6 +258,16 @@ A typical split is 80% for training and 20% for validation.",
         elif not os.path.isdir(save_folder):
             errors.append("Save folder does not exist.")
 
+        prev_model = self.prev_model_edit.text().strip()
+        if prev_model:
+            if not os.path.isfile(prev_model):
+                errors.append("The model to continue training from does not exist.")
+            elif os.path.splitext(prev_model)[1].lower() != ".pt":
+                errors.append(
+                    "The model to continue training from must be a .pt file. "
+                    "Exported formats such as ONNX cannot be trained."
+                )
+
         if errors:
             self.run_button.setEnabled(False)
             self.status_label.setText("\n".join(errors))
@@ -338,7 +281,7 @@ A typical split is 80% for training and 20% for validation.",
             self,
             "Select Previously Trained Model",
             "",
-            "Model Files (*.pt *.pth *.onnx);;All Files (*)",
+            "PyTorch Models (*.pt)",
         )
         if file_path:
             self.prev_model_edit.setText(file_path)
@@ -362,33 +305,33 @@ A typical split is 80% for training and 20% for validation.",
         """Return 'detection', 'segmentation', or 'empty' for a label with no usable lines.
 
         Delegates to the augmentation step's detector so the task locked here is
-        the same one that step will infer; a disagreement made it skip the image.
+        the same one that step will infer; if they disagreed, that step would
+        skip the image.
         """
         return detect_label_format(label_path) or "empty"
 
     def browse_dataset(self):
-        """Scan the chosen folder for image+label pairs and lock the task type from the first non-empty label."""
-        folder = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Select Training Dataset"
-        )
-        if not folder:
-            return
+        """Let the user pick a dataset folder, show it in the path field, and scan it."""
+        self.browse_image_folder()
 
-        self.dataset_path_edit.setText(folder)
+    def scan_image_folder(self, folder):
+        """Return the images under folder that have a label file of the dataset's task.
 
-        valid_exts = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
-        label_exts = (".txt",)
+        The task is locked from the first non-empty label found, and images
+        whose labels are of the other task are left out.  Images with empty
+        labels are kept as negative samples, but a folder with no non-empty
+        label at all has nothing to train on and gives an empty list.
+        """
+        image_files = []
+        detected_task = None
 
-        self.image_files = []
-        detected_task = None  # lock dataset type from first **non-empty** label
-
-        for root, dirs, files in os.walk(folder):
+        for root, _dirs, files in os.walk(folder):
             label_basenames = {
-                os.path.splitext(f)[0] for f in files if f.lower().endswith(label_exts)
+                os.path.splitext(f)[0] for f in files if f.lower().endswith(".txt")
             }
 
             for f in sorted(files):
-                if not f.lower().endswith(valid_exts):
+                if not f.lower().endswith(IMAGE_EXTENSIONS):
                     continue
 
                 base = os.path.splitext(f)[0]
@@ -404,63 +347,22 @@ A typical split is 80% for training and 20% for validation.",
                     continue
 
                 if label_type == "empty":
-                    self.image_files.append(img_path)
+                    image_files.append(img_path)
                     continue
 
-                # First non-empty label, lock dataset type
                 if detected_task is None:
                     detected_task = label_type
                     self.task = detected_task
 
                 if label_type == detected_task:
-                    self.image_files.append(img_path)
+                    image_files.append(img_path)
 
         if detected_task is None:
-            self.image_files = []
-            self.image_preview.setText("No valid images found.")
-            self.prev_button.setEnabled(False)
-            self.next_button.setEnabled(False)
-            self.current_image_index = -1
-            self.update_run_button_state()
-            return
+            return []
 
         self.update_transform_visibility()
         self.disable_rotation_if_detection()
-
-        self.current_image_index = 0
-        self.show_current_image()
-        self.update_navigation_buttons()
-        self.remove_image_button.setVisible(bool(self.image_files))
-        # Validation ran against the previous image list when the path field was
-        # set above, so re-run it now that image_files reflects this folder.
-        self.update_run_button_state()
-
-    def remove_current_image(self):
-        """Remove the currently previewed image from the training list without deleting it from disk."""
-        if not self.image_files or self.current_image_index < 0:
-            return
-
-        self.image_files.pop(self.current_image_index)
-
-        if len(self.image_files) == 0:
-            self.image_index_label.setVisible(False)
-
-        if self.current_image_index >= len(self.image_files):
-            self.current_image_index = len(self.image_files) - 1
-
-        if not self.image_files:
-            self.image_preview.setText("No images loaded.")
-            self.prev_button.setEnabled(False)
-            self.next_button.setEnabled(False)
-            self.remove_image_button.setVisible(False)
-            self.update_image_index_label()
-            self.update_run_button_state()
-            return
-
-        self.show_current_image()
-        self.update_navigation_buttons()
-        self.update_image_index_label()
-        self.update_run_button_state()
+        return image_files
 
     def browse_save(self):
         """Open a directory picker and set the model save path."""
@@ -470,30 +372,13 @@ A typical split is 80% for training and 20% for validation.",
         if folder:
             self.save_path_edit.setText(folder)
 
-    def update_image_index_label(self):
-        """Refresh the 'Image N/M' counter label above the preview."""
-        if self.image_files:
-            self.image_index_label.setText(
-                f"Image {self.current_image_index + 1}/{len(self.image_files)}"
-            )
-            self.image_index_label.setVisible(True)
-        else:
-            self.image_index_label.setText("Image 0/0")
-            self.image_index_label.setVisible(False)
-
-    def show_current_image(self):
-        """Render the current image with its YOLO labels overlaid into the preview widget."""
-        if not self.image_files or self.current_image_index < 0:
-            self.image_preview.setText("No images loaded.")
-            return
-
-        img_path = self.image_files[self.current_image_index]
+    def load_preview_pixmap(self, img_path):
+        """Return the image with its YOLO labels drawn on it, or a null pixmap if it cannot be read."""
         lbl_path = os.path.splitext(img_path)[0] + ".txt"
 
         img = read_image(img_path)
         if img is None:
-            self.image_preview.setText("Failed to load image")
-            return
+            return QtGui.QPixmap()
 
         img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         qt_img = QtGui.QImage(
@@ -543,36 +428,7 @@ A typical split is 80% for training and 20% for validation.",
 
             painter.end()
 
-        scaled_pixmap = pixmap.scaled(
-            self.image_preview.size(),
-            QtCore.Qt.KeepAspectRatio,
-            QtCore.Qt.SmoothTransformation,
-        )
-        self.image_preview.setPixmap(scaled_pixmap)
-        self.update_image_index_label()
-
-    def show_next_image(self):
-        """Advance to the next image in the list and refresh the preview."""
-        if self.current_image_index < len(self.image_files) - 1:
-            self.current_image_index += 1
-            self.show_current_image()
-        self.update_navigation_buttons()
-        self.update_image_index_label()
-
-    def show_previous_image(self):
-        """Step back to the previous image in the list and refresh the preview."""
-        if self.current_image_index > 0:
-            self.current_image_index -= 1
-            self.show_current_image()
-        self.update_navigation_buttons()
-        self.update_image_index_label()
-
-    def update_navigation_buttons(self):
-        """Enable or disable Prev/Next buttons based on the current position in image_files."""
-        self.prev_button.setEnabled(self.current_image_index > 0)
-        self.next_button.setEnabled(
-            self.current_image_index < len(self.image_files) - 1
-        )
+        return pixmap
 
     def get_transform_dict(self):
         """Return a dict of augmentation flags from the checked checkboxes."""
@@ -601,6 +457,8 @@ A typical split is 80% for training and 20% for validation.",
 
     def get_values(self):
         """Return a dict of all training parameters collected by the dialog."""
+        # image_paths must come from the folder the field shows.
+        self.sync_image_folder()
         model_size_map = {
             "Nano": "n",
             "Small": "s",

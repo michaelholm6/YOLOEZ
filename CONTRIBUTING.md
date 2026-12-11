@@ -214,7 +214,7 @@ Other useful commands:
 
 ```bash
 # Run a single test
-pytest tests/test_cases.py::test_labeling_workflow_runs_without_gui -v
+pytest tests/test_cases.py::test_workflows_end_to_end -v
 
 # Run the suite with a coverage report
 python -m pytest --cov=src --cov-report=xml
