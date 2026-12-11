@@ -1,5 +1,5 @@
 ---
-title: 'YOLOEZ: A no-code GUI application for end-to-end YOLO model development'
+title: 'YOLOEZ: A Graphical Interface for Data Labeling, Training, and Inference with YOLO'
 tags:
   - Python
   - computer vision
