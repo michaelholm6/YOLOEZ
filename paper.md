@@ -14,10 +14,12 @@ authors:
     affiliation: 1
   - name: Guang Lin
     orcid: 0000-0002-0976-1987
-    affiliation: 1
+    affiliation: "1, 2"
 affiliations:
   - index: 1
-    name: Purdue University, United States
+    name: School of Mechanical Engineering, Purdue University, West Lafayette, IN, USA
+  - index: 2
+    name: Department of Mathematics, Purdue University, West Lafayette, IN, USA
 date: 14 December 2026
 bibliography: paper.bib
 ---
@@ -132,7 +134,7 @@ The authors made all core design decisions, defined the problem framing and arch
 
 Development was supported by Purdue University. The authors thank the Ultralytics team for their open-source YOLO11 implementation.
 
-GL acknowledges support from the National Science Foundation (DMS-2533878, DMS-2053746, DMS-2134209, ECCS-2328241, CBET-2347401, and OAC-2311848) and the U.S. Department of Energy, Office of Science, Advanced Scientific Computing Research program (DE-SC0023161; SciDAC LEADS Institute) and Fusion Energy Sciences (DE-SC0024583).
+Guang Lin gratefully acknowledges the support from DARPA MATHBAC program under grant number: HR0011-26-3-E152, the National Science Foundation (DMS-2533878, DMS-2053746, DMS-2134209, ECCS-2328241, CBET-2347401, and OAC-2311848), and U.S.~Department of Energy (DOE) Office of Science Advanced Scientific Computing Research program under the "Uncertainty Quantification for Multifidelity Operator Learning (MOLUcQ)'' project (Project No. 81739), DE-SC0023161, the SciDAC LEADS Institute, and DOE--Fusion Energy Science, under grant number: DE-SC0024583.
 
 This material is based upon work supported by the Air Force Office of Scientific Research under award number FA9550-25-C-B010 in the amount of \$139,700.
 

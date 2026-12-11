@@ -13,11 +13,11 @@ authors:
   - family-names: Holm
     given-names: Michael
     orcid: "https://orcid.org/0009-0002-8353-5694"
-    affiliation: "Purdue University"
+    affiliation: "School of Mechanical Engineering, Purdue University, West Lafayette, IN, USA"
   - family-names: Lin
     given-names: Guang
     orcid: "https://orcid.org/0000-0002-0976-1987"
-    affiliation: "Purdue University"
+    affiliation: "School of Mechanical Engineering and Department of Mathematics, Purdue University, West Lafayette, IN, USA"
 # Zenodo concept DOI: always resolves to the latest archived release.
 doi: 10.5281/zenodo.23065708
 repository-code: "https://github.com/michaelholm6/YOLOEZ"
