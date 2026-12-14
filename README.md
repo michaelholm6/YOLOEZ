@@ -2,7 +2,7 @@
 
 [![Tests main](https://github.com/michaelholm6/YOLOEZ/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/michaelholm6/YOLOEZ/actions/workflows/test.yml?query=branch:main) [![Latest release](https://img.shields.io/github/v/release/michaelholm6/YOLOEZ)](https://github.com/michaelholm6/YOLOEZ/releases) [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
-**Label, train, and run object detection and segmentation models on your own images: no code, no cloud. Everything runs on your own computer, powered by Ultralytics YOLO11.**
+**Label, train, and run object detection and segmentation models on your own images without writing code or using the cloud. Everything runs on your own computer, powered by Ultralytics YOLO11.**
 
 Built for researchers, students, and engineers with image data (microscopy, defect inspection, biology, field photos) who want a modern deep learning model without setting up a Python environment or sending data anywhere. Your images never leave your machine.
 
@@ -36,7 +36,7 @@ Built for researchers, students, and engineers with image data (microscopy, defe
 YOLOEZ walks you through three workflows, each reachable from a single starting menu, no scripting or manual configuration required:
 
 - **Label:** draw bounding boxes or polygon segmentation masks on your images. An optional area-of-interest mask lets you exclude irrelevant regions before labeling, and bootstrap labeling can generate a starting set of annotations from an existing model for you to correct.
-- **Train:** choose a model size, configure data augmentation through checkboxes, and start training with one click. There are no config files or epoch counts to guess: you watch live loss and metric plots and stop whenever the curves flatten.
+- **Train:** choose a model size, configure data augmentation through checkboxes, and start training with one click. There are no config files or epoch counts to guess, you just watch live loss and metric plots and stop whenever the curves flatten.
 - **Infer:** load a trained model, run it on new images, and browse the annotated results in a built-in viewer. Each result is also saved as an image and a structured JSON file.
 
 Every step includes tooltips, instructional popups, and validation messages, so first-time users do not need prior experience with YOLO or machine learning pipelines.
@@ -77,13 +77,13 @@ The application will start immediately and guide you through the available workf
 
 ## Quick Start Example
 
-This example walks through one complete label → train → infer cycle using the five sample images bundled in [`assets/test_images/`](assets/test_images), each showing a single apple photographed against a dark background. It is deliberately small: the goal is to confirm YOLOEZ works end to end on your machine and to show the shape of the workflow, not to produce a useful model.
+This example walks through one complete label → train → infer cycle using the five sample images bundled in [`assets/test_images/`](assets/test_images), each showing a single apple photographed against a background. It is deliberately small, because the goal is to confirm YOLOEZ works end to end on your machine and to show the shape of the workflow, not to produce a useful model.
 
 Every step below is also explained by instructional popups inside the application, so you do not need to keep this page open while you work.
 
 **What you will produce:** a bounding box detector for a single class, trained on five images.
 
-> **This example is a tour of the interface, not a demonstration of model quality.** Five training images, no held-out test set, and a validation set of one make every metric here noise by design: the run shown reaches recall 1.0 and an mAP of 0.995, numbers no real dataset should be expected to produce. It is built to finish in a few minutes, not to be a valid study. See [Applying this to your own data](#applying-this-to-your-own-data) for a result that is.
+> **This example is a tour of the interface, not a demonstration of model quality.** Five training images, no held-out test set, and a validation set of one make every metric here noisy by design, the run shown reaches recall 1.0 and an mAP of 0.995, numbers no real dataset should be expected to produce. It is built to finish in a few minutes, not to be a valid study. See [Applying this to your own data](#applying-this-to-your-own-data) for a result that is.
 
 ---
 
@@ -95,8 +95,8 @@ Every step below is also explained by instructional popups inside the applicatio
 4. Tick **Save YOLO Training Sample** so the run writes a YOLO-format dataset.
 5. Click **Browse Output Folder...** and choose where results should go.
 6. Click **Run**.
-7. **Area of interest:** you will be asked to outline the regions worth labeling. For this example you can skip it by just clicking **Finish**. Leaving an image unmarked uses the whole image. An outline you started but did not close is closed and kept when you click **Finish**, **Next ▶** or **◀ Previous**, as long as it has at least three points; one with fewer points is discarded. Polygons in the segmentation editor, used when the annotation mode is **Segmentation**, follow the same rule.
-8. **Bounding box editor:** press `C`, then click once on each of two opposite corners of a box around the apple. Repeat for each image, then click **Finish** to save your labels. Closing the window with the X discards them.
+7. **Area of interest:** you will be asked to outline the regions worth labeling. For this example you can skip it by just clicking **Finish**. Leaving an image unmarked uses the whole image. 
+8. **Bounding box editor:** press `C`, then click once on each of two opposite corners of a box around the apple. Repeat for each image, then click **Finish** to save your labels.
 
 ![A bounding box drawn around the apple in the labeling editor. The title bar lists the available shortcuts, and the mode indicator shows the current editing mode.](images/example_labeling.png)
 
@@ -127,11 +127,11 @@ A reference copy of this output ships in [`assets/test_labels/`](assets/test_lab
 5. Leave **Train/Test Split (% for training)** at its default of 80.
 6. Click **Browse Save Directory...** to choose where the training run is written, then click **Run**.
 
-YOLOEZ does not ask you for a number of epochs. Training runs continuously and you decide when to stop it: watch the live metric and loss plots, and click **Stop Training** once the curves have flattened out. The best-performing weights are what get saved, so stopping later than necessary costs time but not accuracy.
+YOLOEZ does not ask you for a number of epochs. Training runs continuously and you decide when to stop it by watching the live metric and loss plots, and click **Stop Training** once the curves have flattened out. The best-performing weights are what get saved, so stopping later than necessary costs time but not accuracy.
 
-Because the run has no fixed length, YOLOEZ picks the optimizer and starting learning rate that Ultralytics would choose for a standard 100-epoch run: AdamW at 0.002 for most datasets, or MuSGD at 0.01 for very large ones (more than about 6,400 training images, counting augmented copies). It then adjusts the learning rate itself: whenever the validation score has not improved for 10 epochs in a row, the learning rate halves, though it never drops below Ultralytics' final learning-rate fraction (`lrf`) of the starting rate. The current value is shown as **Learning Rate** in the training monitor. For a segmentation dataset, the monitor reports mask precision, recall and mAP, measured on the predicted outlines rather than their bounding boxes, and plots a segmentation loss curve alongside the other losses.
+Because the run has no fixed length, YOLOEZ picks the optimizer and starting learning rate that Ultralytics would choose for a standard 100-epoch run. That is, the AdamW optimizer at 0.002 for most datasets, or MuSGD at 0.01 for very large ones (more than about 6,400 training images, counting augmented copies). It then adjusts the learning rate itself. Whenever the validation score has not improved for 10 epochs in a row, the learning rate halves, though it never drops below Ultralytics' final learning-rate fraction of the starting rate. The current value is shown as **Learning Rate** in the training monitor. For a segmentation dataset, the monitor reports mask precision, recall and mAP, measured on the predicted outlines rather than their bounding boxes, and plots a segmentation loss curve alongside the other losses.
 
-The run is written to a `YOLO_EZ_training/` folder inside the save directory you chose, and the weights land in its `weights/` subfolder:
+The run is written to a `YOLO_EZ_training/` folder inside the save directory you chose, and the weights are saved in its `weights/` subfolder:
 
 - **`best.pt`**: the checkpoint that scored best on the validation set during the run. This is the file to use for inference.
 - **`last.pt`**: the checkpoint from the final epoch, whatever its score. It is kept so a run can be continued from where it stopped, using **Continue Training from Model**.
@@ -153,7 +153,7 @@ The panel header shows whether the run is using your **GPU** or falling back to 
 1. Return to the start dialog and click **Use Model**.
 2. Click **Select trained YOLO Model...** and choose `best.pt` from Step 2, found under `YOLO_EZ_training/weights/` inside the save directory you picked.
 3. Click **Browse Folder of Images...** and select `assets/test_images/` again. These are the same images the model trained on, so the detections below show only that the pipeline runs end to end. They are not a measure of accuracy.
-4. Leave the **Confidence Threshold** at its default of `0.50`. If no apple is detected, the model needed more epochs: train it a little longer, or lower the threshold.
+4. Leave the **Confidence Threshold** at its default of `0.50`. If no apple is detected, the model needed more epochs. Train it a little longer, or lower the threshold.
 5. Click **Browse Output Folder...**, then click **Run**.
 
 Each run writes its results into a new `YOLO_EZ_inference/` folder inside the output folder you chose, or `YOLO_EZ_inference2/` and so on if one already exists, so earlier results are never overwritten:
@@ -174,7 +174,7 @@ Each JSON file holds `image_path`, the absolute path of the source image, and a 
 
 ### Applying this to your own data
 
-The same three steps apply to any image set: point Step 1 at your own folder instead of `assets/test_images/`. Real datasets need considerably more than five images, but likely fewer than you would expect. In a published structural health monitoring study, YOLOEZ was used to train a segmentation model on 20 labeled electron microscope images, achieving results competitive with a classical morphological baseline tuned across 780 parameter combinations ([Holm et al., SMASIS 2026](https://arxiv.org/abs/2608.25176)).
+The same three steps apply to any image set. Point Step 1 at your own folder instead of `assets/test_images/`. Real datasets need considerably more than five images, but likely fewer than you would expect. In a published structural health monitoring study, YOLOEZ was used to train a segmentation model on 20 labeled electron microscope images, achieving results competitive with a classical morphological baseline tuned across 780 parameter combinations ([Holm et al., SMASIS 2026](https://arxiv.org/abs/2608.25176)).
 
 ---
 
@@ -369,3 +369,5 @@ Every release is archived on Zenodo. The concept DOI [10.5281/zenodo.23065708](h
 ## License
 
 This project is licensed under the AGPL-3.0 License – see the [LICENSE](LICENSE) file for details.
+
+**Note on trained models:** YOLOEZ trains models with Ultralytics YOLO, and Ultralytics considers models trained with its software to be covered by AGPL-3.0 as well. If you plan to use a model you trained in a commercial or closed-source product, check [Ultralytics' licensing options](https://www.ultralytics.com/license) first.
