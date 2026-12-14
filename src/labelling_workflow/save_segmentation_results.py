@@ -5,15 +5,7 @@
 import os
 import cv2
 import numpy as np
-from utils import write_image
-
-
-def _write_image(path, image):
-    """Write an image, reporting failures instead of letting them pass silently."""
-    if not write_image(path, image):
-        print(f"Warning: failed to write {path}")
-        return False
-    return True
+from labelling_workflow.save_box_results import output_names, write_output_image
 
 
 def save_segmentation_results(
@@ -26,7 +18,7 @@ def save_segmentation_results(
     save_unlabeled_images=False,
 ):
     """
-    Saves segmentation results for AOI-masked images (black outside AOI).
+    Save segmentation results for AOI-masked images (black outside AOI).
 
     Args:
         image_paths (list[str])
@@ -41,6 +33,7 @@ def save_segmentation_results(
     mask_dir = os.path.join(output_dir, "segmentation_masks")
     os.makedirs(contour_vis_dir, exist_ok=True)
     os.makedirs(mask_dir, exist_ok=True)
+    names = output_names(image_paths)
 
     results = []
 
@@ -66,39 +59,32 @@ def save_segmentation_results(
             continue
 
         h_img, w_img = base_img.shape[:2]
-        img_name = os.path.splitext(os.path.basename(img_path))[0]
+        img_name = names[img_path]
 
-        # --------------------------------------------------
-        # 1. Contour visualization (for debugging)
-        # --------------------------------------------------
         contour_vis = base_img.copy()
         for cnt in cnts:
             cv2.drawContours(contour_vis, [cnt], -1, (0, 255, 0), line_thickness)
 
         contour_img_path = os.path.join(contour_vis_dir, f"{img_name}_contours.png")
-        _write_image(contour_img_path, contour_vis)
+        write_output_image(contour_img_path, contour_vis)
 
-        # --------------------------------------------------
-        # 2. Binary segmentation mask
-        #    White = object, Black = background
-        # --------------------------------------------------
+        # Binary mask: white = object, black = background.
         seg_mask = np.zeros((h_img, w_img), dtype=np.uint8)
 
         for cnt in cnts:
             cv2.fillPoly(seg_mask, [cnt], 255)
 
         mask_path = os.path.join(mask_dir, f"{img_name}_mask.png")
-        _write_image(mask_path, seg_mask)
+        write_output_image(mask_path, seg_mask)
 
-        # --------------------------------------------------
-        # 3. YOLO polygon dataset (full image coordinates)
-        # --------------------------------------------------
+        # YOLO labels: class followed by polygon vertices x1 y1 x2 y2 ...,
+        # normalized to the full image.
         if save_yolo_dataset:
             yolo_dir = os.path.join(output_dir, "yolo_dataset")
             os.makedirs(yolo_dir, exist_ok=True)
 
             img_out_path = os.path.join(yolo_dir, f"{img_name}.png")
-            _write_image(img_out_path, base_img)
+            write_output_image(img_out_path, base_img)
 
             txt_path = os.path.join(yolo_dir, f"{img_name}.txt")
             with open(txt_path, "w") as f:

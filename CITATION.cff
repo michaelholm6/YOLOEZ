@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
-title: "YOLOEZ: A no-code GUI application for end-to-end YOLO model development"
+title: "YOLOEZ: A Graphical Interface for Data Labeling, Training, and Inference with YOLO"
 abstract: >-
   YOLOEZ is an open-source, cross-platform desktop application providing a
   complete no-code pipeline for developing and deploying YOLO11 computer vision
@@ -13,17 +13,19 @@ authors:
   - family-names: Holm
     given-names: Michael
     orcid: "https://orcid.org/0009-0002-8353-5694"
-    affiliation: "Purdue University"
+    affiliation: "School of Mechanical Engineering, Purdue University, West Lafayette, IN, USA"
   - family-names: Lin
     given-names: Guang
     orcid: "https://orcid.org/0000-0002-0976-1987"
-    affiliation: "Purdue University"
+    affiliation: "School of Mechanical Engineering and Department of Mathematics, Purdue University, West Lafayette, IN, USA"
+# Zenodo concept DOI: always resolves to the latest archived release.
+doi: 10.5281/zenodo.23065708
 repository-code: "https://github.com/michaelholm6/YOLOEZ"
 url: "https://github.com/michaelholm6/YOLOEZ"
 license: AGPL-3.0-or-later
 # Update both fields below whenever a new version is tagged.
-version: 0.7.0
-date-released: "2026-09-30"
+version: 0.8.0
+date-released: "2026-12-14"
 keywords:
   - computer vision
   - object detection

@@ -66,8 +66,8 @@ Please do not submit unsolicited large pull requests.
 Bug reports should include:
 
 - YOLOEZ version or commit hash
-- Operating system (Windows or Linux)
-- Python version
+- Operating system (Windows, Linux, or macOS)
+- Python version, if running from source
 - CPU or GPU usage (and GPU model if applicable)
 - Clear steps to reproduce
 - Expected vs. actual behavior
@@ -82,8 +82,8 @@ Well-documented bug reports help resolve issues faster.
 
 ### Branching Model
 
-- `main` — stable, tested releases
-- `development` — active development
+- `main`: stable, tested releases
+- `development`: active development
 
 External contributors should:
 1. Fork the repository
@@ -112,11 +112,11 @@ Pull requests must pass all CI checks before being merged.
 
 YOLOEZ requires **Python 3.12 or newer**. Continuous integration tests against Python 3.12.
 
-Check what you have — `python3 --version` on Linux and macOS, `py --version` on Windows. If it is older than 3.12, install a newer interpreter before continuing; installing into an older Python will fail, since the project declares `requires-python = ">=3.12"`.
+Check what you have with `python3 --version` on Linux and macOS, or `py --version` on Windows. If it is older than 3.12, install a newer interpreter before continuing; installing into an older Python will fail, since the project declares `requires-python = ">=3.12"`.
 
 Ways to obtain Python 3.12:
 
-- **uv** (no administrator access needed) — downloads and manages its own interpreters:
+- **uv** (no administrator access needed), which downloads and manages its own interpreters:
 
   ```bash
   curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -137,13 +137,15 @@ Ways to obtain Python 3.12:
   pyenv install 3.12 && pyenv local 3.12
   ```
 
-- **Windows** — the installer from [python.org](https://www.python.org/downloads/), or `winget install Python.Python.3.12`.
+- **Windows:** the installer from [python.org](https://www.python.org/downloads/), or `winget install Python.Python.3.12`.
 
 ### Installation
 
 Fork and clone the repository first, as described under [Development Workflow](#development-workflow) above, then run the commands below from the repository root.
 
 #### Linux and macOS
+
+macOS is untested: neither the maintainer nor continuous integration runs YOLOEZ on it. The steps below are expected to work there, and reports or fixes from macOS users are welcome.
 
 The quickest route is uv, which creates `.venv`, fetches Python 3.12, and installs every dependency including PyQt5:
 
@@ -189,8 +191,8 @@ Either route installs:
 ## Testing
 
 * Tests are written using **pytest**
-* GUI tests use **pytest-qt**, and run headless — no visible display is required
-* Tests must pass on both Windows and Linux
+* GUI tests use **pytest-qt** and run headless, so no visible display is required
+* Tests must pass on both Windows and Linux, the two platforms CI runs on; macOS is untested
 
 Run the full suite from the repository root:
 
@@ -214,7 +216,7 @@ Other useful commands:
 
 ```bash
 # Run a single test
-pytest tests/test_cases.py::test_labeling_workflow_runs_without_gui -v
+pytest tests/test_cases.py::test_workflows_end_to_end -v
 
 # Run the suite with a coverage report
 python -m pytest --cov=src --cov-report=xml

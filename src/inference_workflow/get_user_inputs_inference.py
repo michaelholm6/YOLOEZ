@@ -6,10 +6,13 @@ import sys
 import os
 from PyQt5 import QtWidgets, QtGui, QtCore
 from utils import ensure_app, make_label_with_tooltip
+from image_folder_preview import ImageFolderPreviewMixin
 
 
-class InputDialogInference(QtWidgets.QDialog):
+class InputDialogInference(ImageFolderPreviewMixin, QtWidgets.QDialog):
     """Dialog that collects all parameters needed before the inference workflow begins."""
+
+    check_folder_memory = True
 
     def __init__(self):
         super().__init__()
@@ -35,8 +38,8 @@ class InputDialogInference(QtWidgets.QDialog):
         )
 
         self.confidence_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
-        self.confidence_slider.setRange(0, 100)  # slider values 0–100
-        self.confidence_slider.setValue(50)  # default 0.5
+        self.confidence_slider.setRange(0, 100)
+        self.confidence_slider.setValue(50)
         self.confidence_slider.setSingleStep(1)
 
         self.confidence_spinbox = QtWidgets.QDoubleSpinBox()
@@ -65,21 +68,11 @@ class InputDialogInference(QtWidgets.QDialog):
         outer_layout.setContentsMargins(0, 0, 0, 0)
         outer_layout.setSpacing(4)
 
-        top_row = QtWidgets.QHBoxLayout()
-        top_row.setSpacing(4)
-
-        conf_label = QtWidgets.QLabel("Confidence Threshold:")
-        icon_label = QtWidgets.QLabel()
-        icon_pix = self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxQuestion)
-        icon_label.setPixmap(icon_pix.pixmap(20, 20))
-        icon_label.setToolTip(
+        conf_label = make_label_with_tooltip(
+            "Confidence Threshold:",
             "Set the confidence threshold for objects to be detected by the YOLO model. "
-            "Higher values mean the model must be more certain before it labels an object."
+            "Higher values mean the model must be more certain before it labels an object.",
         )
-
-        top_row.addWidget(conf_label)
-        top_row.addWidget(icon_label)
-        top_row.addStretch()
 
         bottom_row = QtWidgets.QHBoxLayout()
         bottom_row.setSpacing(4)
@@ -87,7 +80,7 @@ class InputDialogInference(QtWidgets.QDialog):
         bottom_row.addWidget(self.confidence_slider)
         bottom_row.addWidget(self.confidence_spinbox)
 
-        outer_layout.addLayout(top_row)
+        outer_layout.addWidget(conf_label)
         outer_layout.addLayout(bottom_row)
 
         self.confidence_container = conf_container
@@ -116,95 +109,11 @@ class InputDialogInference(QtWidgets.QDialog):
         self.status_label.setFont(font)
         self.status_label.show()
 
-        self.image_preview = QtWidgets.QLabel()
-        self.image_preview.setStyleSheet(
-            "border: 1px solid black; background-color: #eee;"
-        )
-        self.image_preview.setAlignment(QtCore.Qt.AlignCenter)
-        self.image_preview.setStyleSheet("font-size: 16pt;")
-        self.image_preview.setText("No Folder Selected")
-        self.image_preview.setScaledContents(False)
-        self.image_preview.setSizePolicy(
-            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding
-        )
-
-        self.image_index_label = QtWidgets.QLabel("Image 0/0")
-        self.image_index_label.setAlignment(QtCore.Qt.AlignCenter)
-
-        font = self.image_index_label.font()
-        font.setPointSize(14)
-        self.image_index_label.setFont(font)
-
-        self.image_index_label.setSizePolicy(
-            QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed
-        )
-
-        # Container that always occupies space
-        self.image_index_container = QtWidgets.QWidget()
-        index_layout = QtWidgets.QVBoxLayout(self.image_index_container)
-        index_layout.setContentsMargins(0, 0, 0, 0)
-        index_layout.addWidget(self.image_index_label)
-
-        # Fix height so layout never jumps
-        self.image_index_container.setFixedHeight(
-            self.image_index_label.sizeHint().height()
-        )
-
-        self.image_index_label.setVisible(False)
-
-        self.image_files = []
-        self.current_image_index = -1
-
-        self.prev_button = QtWidgets.QPushButton("◀ Previous")
-        self.next_button = QtWidgets.QPushButton("Next ▶")
-        self.prev_button.setEnabled(False)
-        self.next_button.setEnabled(False)
-
-        self.remove_image_button = QtWidgets.QPushButton("Remove Image")
-        self.remove_image_button.setStyleSheet("""
-            QPushButton {
-                background-color: #d32f2f;
-                color: white;
-                border-radius: 6px;
-                padding: 8px 16px;
-                font-size: 14pt;
-            }
-            QPushButton:hover { background-color: #b71c1c; }
-            QPushButton:pressed { background-color: #8e0000; }
-            QPushButton:disabled { background-color: #cccccc; color: #666666; }
-        """)
-        self.remove_image_button.setVisible(False)
-
-        # Wrap in container to reserve space
-        self.remove_image_container = QtWidgets.QWidget()
-        remove_layout = QtWidgets.QHBoxLayout(self.remove_image_container)
-        remove_layout.setContentsMargins(0, 0, 0, 0)
-        remove_layout.addWidget(self.remove_image_button)
-
-        self.remove_image_button.setSizePolicy(
-            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
-        )
-
-        # Fix container height so layout never jumps
-        self.remove_image_container.setFixedHeight(
-            self.remove_image_button.sizeHint().height()
-        )
-
-        nav_layout = QtWidgets.QHBoxLayout()
-        nav_layout.addWidget(self.prev_button)
-        nav_layout.addWidget(self.next_button)
-
-        preview_layout = QtWidgets.QVBoxLayout()
-        preview_layout.addWidget(self.remove_image_container)
-        preview_layout.addWidget(self.image_preview)
-        preview_layout.addWidget(self.image_index_container)
-        preview_layout.addLayout(nav_layout)
-        preview_widget = QtWidgets.QWidget()
-        preview_widget.setLayout(preview_layout)
+        preview_widget = self.build_image_preview(self.image_path_edit)
 
         image_path_label = make_label_with_tooltip(
             "Image Folder:",
-            "Select a folder containing input images to label for future training.",
+            "Select a folder containing the images to run the trained model on.",
         )
         output_path_label = make_label_with_tooltip(
             "Output Folder:",
@@ -244,9 +153,7 @@ class InputDialogInference(QtWidgets.QDialog):
         self.browse_model_button.clicked.connect(self.browse_model)
         self.browse_output_button.clicked.connect(self.browse_output)
         self.run_button.clicked.connect(self.on_run_clicked)
-        self.remove_image_button.clicked.connect(self.remove_current_image)
-        self.prev_button.clicked.connect(self.show_previous_image)
-        self.next_button.clicked.connect(self.show_next_image)
+        self.image_path_edit.textChanged.connect(self.sync_image_folder)
         self.image_path_edit.textChanged.connect(self.update_run_button_state)
         self.output_path_edit.textChanged.connect(self.update_run_button_state)
         self.model_path_edit.textChanged.connect(self.update_run_button_state)
@@ -258,47 +165,13 @@ class InputDialogInference(QtWidgets.QDialog):
         self.setWindowFlags(self.windowFlags() & ~QtCore.Qt.WindowStaysOnTopHint)
         self.show()
 
-    def remove_current_image(self):
-        """Remove the currently previewed image from the loaded list and refresh the UI."""
-        if not self.image_files or self.current_image_index < 0:
-            return
-
-        self.image_files.pop(self.current_image_index)
-
-        if self.current_image_index >= len(self.image_files):
-            self.current_image_index = len(self.image_files) - 1
-
-        if not self.image_files:
-            self.image_preview.setText("No images loaded.")
-            self.prev_button.setEnabled(False)
-            self.next_button.setEnabled(False)
-            self.remove_image_button.setVisible(False)
-            self.update_image_index_label()
-            self.update_run_button_state()
-            return
-
-        self.show_current_image()
-        self.update_navigation_buttons()
-        self.update_run_button_state()
-
-    def update_image_index_label(self):
-        """Update the "Image N/M" label text and visibility."""
-        if not self.image_files or self.current_image_index < 0:
-            self.image_index_label.setVisible(False)
-            return
-
-        self.image_index_label.setText(
-            f"Image {self.current_image_index + 1}/{len(self.image_files)}"
-        )
-        self.image_index_label.setVisible(True)
-
     def browse_model(self):
         """Open a file dialog for the YOLO model and show/hide confidence controls accordingly."""
         file_path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
             "Select YOLO Model",
             "",
-            "Model Files (*.pt *.pth *.onnx);;All Files (*)",
+            "Model Files (*.pt);;All Files (*)",
         )
         if file_path:
             self.model_path_edit.setText(file_path)
@@ -310,90 +183,7 @@ class InputDialogInference(QtWidgets.QDialog):
 
     def browse_image(self):
         """Open a folder dialog, load valid image files, and display the first one in the preview."""
-        folder = QtWidgets.QFileDialog.getExistingDirectory(
-            self, "Select Folder of Images"
-        )
-        if not folder:
-            return
-
-        self.image_path_edit.setText(folder)
-        valid_exts = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp")
-        self.image_files = [
-            os.path.join(folder, f)
-            for f in sorted(os.listdir(folder))
-            if f.lower().endswith(valid_exts)
-        ]
-
-        if not self.image_files:
-            self.image_preview.setText("No image files found in folder.")
-            self.prev_button.setEnabled(False)
-            self.next_button.setEnabled(False)
-            self.update_run_button_state()
-            return
-
-        self.remove_image_button.setVisible(True)
-
-        self.current_image_index = 0
-        self.update_image_index_label()
-        self.show_current_image()
-        self.update_navigation_buttons()
-        self.update_run_button_state()
-
-    def show_current_image(self):
-        """Display the current image in the preview, re-scaling only when the widget size changes."""
-        if not self.image_files:
-            self.image_preview.setText("No images loaded.")
-            return
-
-        image_path = self.image_files[self.current_image_index]
-
-        if getattr(self, "_original_pixmap_path", None) != image_path:
-            self._original_pixmap = QtGui.QPixmap(image_path)
-            self._original_pixmap_path = image_path
-            self._last_scaled_size = None
-
-        if self._original_pixmap.isNull():
-            self.image_preview.setText("Failed to load image")
-            return
-
-        label_size = self.image_preview.size()
-        w, h = label_size.width(), label_size.height()
-        rounded_size = (w // 10 * 10, h // 10 * 10)
-
-        if getattr(self, "_last_scaled_size", None) == rounded_size:
-            return
-        self._last_scaled_size = rounded_size
-
-        scaled_pixmap = self._original_pixmap.scaled(
-            label_size, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation
-        )
-        self.image_preview.setPixmap(scaled_pixmap)
-        self.update_image_index_label()
-
-    def show_next_image(self):
-        """Advance to the next image in the preview list."""
-        if not self.image_files:
-            return
-        if self.current_image_index < len(self.image_files) - 1:
-            self.current_image_index += 1
-            self.show_current_image()
-        self.update_navigation_buttons()
-
-    def show_previous_image(self):
-        """Go back to the previous image in the preview list."""
-        if not self.image_files:
-            return
-        if self.current_image_index > 0:
-            self.current_image_index -= 1
-            self.show_current_image()
-        self.update_navigation_buttons()
-
-    def update_navigation_buttons(self):
-        """Enable or disable Previous / Next based on the current index."""
-        self.prev_button.setEnabled(self.current_image_index > 0)
-        self.next_button.setEnabled(
-            self.current_image_index < len(self.image_files) - 1
-        )
+        self.browse_image_folder()
 
     def browse_output(self):
         """Open a folder dialog and set the output path field."""
@@ -420,9 +210,7 @@ class InputDialogInference(QtWidgets.QDialog):
         if not output_path:
             errors.append("Please select an output folder.")
 
-        if not os.path.isfile(YOLO_model) or not YOLO_model.lower().endswith(
-            (".pt", ".pth", ".onnx")
-        ):
+        if not os.path.isfile(YOLO_model) or not YOLO_model.lower().endswith(".pt"):
             errors.append("YOLO model path is invalid.")
 
         if errors:
@@ -443,7 +231,7 @@ class InputDialogInference(QtWidgets.QDialog):
         if getattr(self, "close_flag", False):
             event.accept()
         else:
-            print("Window closed — exiting program.")
+            print("Window closed, exiting program.")
             QtWidgets.QApplication.quit()
             sys.exit(0)
 
@@ -453,11 +241,6 @@ class InputDialogInference(QtWidgets.QDialog):
             sys.exit(0)
         else:
             super().keyPressEvent(event)
-
-    def resizeEvent(self, event):
-        """Re-scale the preview image whenever the dialog is resized."""
-        super().resizeEvent(event)
-        self.show_current_image()
 
     def get_values(self):
         """Return a dict of all user-selected parameters for the inference workflow."""

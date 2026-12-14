@@ -2,7 +2,6 @@
 # Copyright (C) 2026 Michael Holm
 
 import sys
-import os
 from PyQt5 import QtWidgets, QtGui, QtCore
 from utils import ensure_app, show_error_window
 
@@ -115,7 +114,7 @@ class ImageViewer(QtWidgets.QWidget):
         self.update_buttons()
 
     def finish(self):
-        """Finish button behavior"""
+        """Close the viewer and stop the event loop it is blocking."""
         self.close_flag = True
         if self.loop is not None:
             self.loop.quit()
@@ -126,7 +125,7 @@ class ImageViewer(QtWidgets.QWidget):
             # Finish button triggered, just close this window
             event.accept()
         else:
-            # User clicked X or pressed Esc, exit program
+            # User clicked X, exit program
             QtWidgets.QApplication.quit()
             sys.exit(0)
 
@@ -178,16 +177,3 @@ def view_images(image_paths):
 
     # Block until Finish or user close
     loop.exec_()
-
-
-if __name__ == "__main__":
-    folder = "path/to/images"
-    exts = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
-
-    images = [
-        os.path.join(folder, f)
-        for f in sorted(os.listdir(folder))
-        if f.lower().endswith(exts)
-    ]
-
-    view_images(images)

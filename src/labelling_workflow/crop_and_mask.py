@@ -29,7 +29,10 @@ def crop_and_mask_images(image_paths, aois_dict):
             print(f"Skipping {img_path}: failed to load.")
             continue
 
-        polygons = aois_dict.get(img_path, [])
+        # Polygons with fewer than 3 points enclose nothing, so an image whose
+        # AOIs are all degenerate is treated as having no AOI instead of being
+        # masked entirely black.
+        polygons = [p for p in aois_dict.get(img_path, []) if len(p) >= 3]
         if not polygons:
             masked_results[img_path] = img.copy()
             continue
@@ -37,9 +40,8 @@ def crop_and_mask_images(image_paths, aois_dict):
         mask = np.zeros(img.shape[:2], dtype=np.uint8)
 
         for poly in polygons:
-            if len(poly) >= 3:
-                poly_np = np.array(poly, dtype=np.int32)
-                cv2.fillPoly(mask, [poly_np], 255)
+            poly_np = np.array(poly, dtype=np.int32)
+            cv2.fillPoly(mask, [poly_np], 255)
 
         masked_img = cv2.bitwise_and(img, img, mask=mask)
 

@@ -10,7 +10,7 @@ import tempfile
 from utils import ensure_app, show_error_window
 
 
-def split_dataset(folder, train_split=0.8, image_paths=None):
+def split_dataset(folder, train_split=0.8, image_paths=None, output_dir=None):
     """
     Lets the user choose a raw dataset folder (or use the provided folder)
     and prepares it for YOLO training.
@@ -20,6 +20,9 @@ def split_dataset(folder, train_split=0.8, image_paths=None):
         train_split: Fraction of pairs used for training.
         image_paths: Optional explicit list of images to use.  When given, only
             these are used instead of every image found under folder.
+        output_dir: Where the prepared dataset is written.  It is emptied
+            first.  When None, a new private folder under the system temp
+            directory is used, so concurrent runs never share one.
 
     Returns:
         Path to the prepared dataset, or None if it could not be prepared.
@@ -36,49 +39,42 @@ def split_dataset(folder, train_split=0.8, image_paths=None):
         )
         return None
 
-    # Output folder inside temp.  Clear it first: leftovers from an earlier run
-    # would otherwise be folded into this training set.
-    output_dir = os.path.join(tempfile.gettempdir(), "yolo_dataset")
+    if output_dir is None:
+        output_dir = os.path.join(tempfile.mkdtemp(prefix="yoloez_"), "yolo_dataset")
+
+    # Cleared first so leftovers from an earlier run are not folded into this
+    # training set.
     shutil.rmtree(output_dir, ignore_errors=True)
     os.makedirs(output_dir, exist_ok=True)
 
-    # Prepare dataset
     if (
         prepare_yolo_dataset(
             folder,
             output_dir,
             train_split=train_split,
-            class_names=["defect"],
             image_paths=image_paths,
         )
         is None
     ):
         return None
 
-    return output_dir  # path with YOLO-ready dataset + dataset.yaml
+    return output_dir
 
 
-def prepare_yolo_dataset(
-    input_dir, output_dir, train_split=0.8, class_names=None, image_paths=None
-):
+def prepare_yolo_dataset(input_dir, output_dir, train_split=0.8, image_paths=None):
     """
-    Prepares a YOLOv8-ready dataset structure by scanning all subdirectories for image+txt files.
+    Prepares a YOLO-ready dataset structure by scanning all subdirectories for image+txt files.
 
     Args:
         input_dir: Dataset root to scan.
         output_dir: Where the YOLO-ready structure is written.
         train_split: Fraction of pairs used for training.
-        class_names: Class names written into dataset.yaml.
         image_paths: Optional explicit list of images; when given, input_dir is
             not scanned and only these images (plus their .txt labels) are used.
 
     Returns:
-        Path to the written dataset.yaml, or None on failure.
+        output_dir, or None on failure.
     """
-    if class_names is None:
-        class_names = ["defect"]
-
-    # Create output dirs
     images_train = os.path.join(output_dir, "images/train")
     images_val = os.path.join(output_dir, "images/val")
     labels_train = os.path.join(output_dir, "labels/train")
@@ -86,7 +82,6 @@ def prepare_yolo_dataset(
     for d in [images_train, images_val, labels_train, labels_val]:
         os.makedirs(d, exist_ok=True)
 
-    # Collect image+label pairs
     exts = [".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"]
     data_pairs = []
 
@@ -120,15 +115,19 @@ def prepare_yolo_dataset(
         )
         return None
 
-    # Train/val split.  The count is clamped so neither side is ever empty,
-    # which train_test_split would otherwise reject outright.
+    # Sorted so the split does not depend on the order os.walk lists files in.
+    data_pairs.sort()
+
+    # The count is clamped so neither side is ever empty, which
+    # train_test_split would otherwise reject outright.
     n_train = max(1, min(len(data_pairs) - 1, round(train_split * len(data_pairs))))
     train_pairs, val_pairs = train_test_split(
         data_pairs, train_size=n_train, shuffle=True, random_state=42
     )
 
-    # Copy files.  The structure is flat, so names coming from different
-    # subdirectories are de-duplicated instead of silently overwriting.
+    # The structure is flat, so names coming from different subdirectories are
+    # de-duplicated instead of silently overwriting.  The comparison ignores
+    # case because Windows file names do.
     used_names = set()
 
     def copy_pairs(pairs, img_dest, label_dest):
@@ -136,22 +135,14 @@ def prepare_yolo_dataset(
             name, ext = os.path.splitext(os.path.basename(img))
             unique = name
             suffix = 1
-            while unique in used_names:
+            while unique.lower() in used_names:
                 unique = f"{name}_{suffix}"
                 suffix += 1
-            used_names.add(unique)
+            used_names.add(unique.lower())
             shutil.copy(img, os.path.join(img_dest, unique + ext))
             shutil.copy(lbl, os.path.join(label_dest, unique + ".txt"))
 
     copy_pairs(train_pairs, images_train, labels_train)
     copy_pairs(val_pairs, images_val, labels_val)
 
-    # Write dataset.yaml
-    yaml_path = os.path.join(output_dir, "dataset.yaml")
-    with open(yaml_path, "w") as f:
-        f.write(f"path: {os.path.abspath(output_dir)}\n")
-        f.write("train: images/train\n")
-        f.write("val: images/val\n")
-        f.write(f"names: {class_names}\n")
-
-    return yaml_path
+    return output_dir

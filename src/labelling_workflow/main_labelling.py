@@ -51,7 +51,7 @@ def run_labeling_workflow(suppress_instructions=False, test_inputs=None):
         instructions = (
             "Instructions for Marking the Area of Interest:\n\n"
             "- You will now select areas of interest for each image. You will do this by drawing a polygon around the areas of interest.\n"
-            "- This is meant to make labelling easier by blacking out areas outside the areas of interest, so you don't have to label the entire image, if there are"
+            "- This is meant to make labelling easier by blacking out areas outside the areas of interest, so you don't have to label the entire image, if there are "
             "lots of instances of your object of interest in the image.\n"
             "- The polygons should outline the areas where you want to detect objects.\n"
             "- Left click to add points (or click, hold, and drag) and outline your polygon.\n"
@@ -63,9 +63,15 @@ def run_labeling_workflow(suppress_instructions=False, test_inputs=None):
         )
         show_instructions(message=instructions)
 
-    areas_of_interest, line_thickness = annotate_images(args["image_paths"])
+    areas_of_interest, line_thickness = annotate_images(images)
 
     cropped_images = crop_and_mask_images(images, areas_of_interest)
+    if not cropped_images:
+        show_error_window(
+            "None of the selected images could be read, so there is nothing to label.",
+            title="No Readable Images",
+        )
+        return
 
     detection_results = None
     if args["bootstrapping_model"] is not None:
@@ -114,9 +120,9 @@ def run_labeling_workflow(suppress_instructions=False, test_inputs=None):
                 "- Right click and drag to pan the image.\n"
                 "- Press 'C' to create a new bounding box, then click once for each of two opposite corners.\n"
                 "- Press 'D' to delete selected points (this will delete all boxes associated with those points).\n"
-                "- Press 'ctrl+Z' to undo the last action.\n"
+                "- Press 'Ctrl+Z' to undo the last action.\n"
                 "- Use the mouse wheel to zoom in and out.\n"
-                "- Press the same key again, left click, or press 'esc' to exit a mode.\n\n"
+                "- Press the same key again, left click, or press 'Esc' to exit a mode.\n\n"
                 "When you're done, click the 'Finish' button to save your work and continue.\n"
                 "Closing the window with the X discards your work."
             )

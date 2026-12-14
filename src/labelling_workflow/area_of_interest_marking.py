@@ -5,7 +5,6 @@
 from utils import ensure_app, read_image, show_error_window
 
 import sys
-import os
 import cv2
 from PyQt5.QtWidgets import (
     QApplication,
@@ -25,7 +24,7 @@ DEFAULT_LINE_THICKNESS = 2
 class PolygonCanvas(QWidget):
     """
     Widget that draws an image scaled to the widget (keeping aspect ratio)
-    and lets the user click to add polygon vertices. Internally stores/display
+    and lets the user click to add polygon vertices. Internally stores and displays
     points in widget coordinates. Provides conversions to/from image coords.
     """
 
@@ -33,7 +32,7 @@ class PolygonCanvas(QWidget):
         """Initialize an empty canvas; call load_image() to display an image."""
         super().__init__(parent)
         self.orig_image = None  # BGR numpy array
-        self.scaled_pixmap = None  # QPixmap
+        self.scaled_pixmap = None
         self.offset_x = 0
         self.offset_y = 0
         self.scale = 1.0  # uniform scale (scaled_width / orig_width)
@@ -52,7 +51,6 @@ class PolygonCanvas(QWidget):
         self.setMouseTracking(True)
         self.setMinimumSize(400, 300)
 
-    # --- image loading / scaling helpers ---
     def load_image(self, image_bgr, saved_polygon_image_coords=None):
         """Load a BGR numpy image and optionally restore previously saved polygons.
 
@@ -235,8 +233,6 @@ class PolygonCanvas(QWidget):
             return
 
         pts = self.current_polygon["points"]
-        self.dragging = True
-        self.last_drag_point = pos
 
         if len(pts) >= 3:
             first_pt = pts[0]
@@ -245,6 +241,11 @@ class PolygonCanvas(QWidget):
                 self.close_polygon()
                 return
 
+        # Drag tracking starts only after the close check: a press that closes
+        # the polygon must not keep dragging, or mouse jitter before release
+        # would start a new polygon with stray points.
+        self.dragging = True
+        self.last_drag_point = pos
         self.redo_stack.clear()
         pts.append(pos)
         self.update()
@@ -298,6 +299,17 @@ class PolygonCanvas(QWidget):
             return True
         return False
 
+    def commit_current_polygon(self):
+        """Keep the polygon in progress as if the user had closed it, or drop it.
+
+        A polygon with three or more points is closed and kept; one with fewer
+        points encloses nothing and is discarded.
+        """
+        if not self.close_polygon():
+            self.current_polygon = {"points": [], "closed": False}
+        self.hover_first = False
+        self.update()
+
     def undo(self):
         """Discard the polygon in progress, or remove the last completed polygon.
 
@@ -326,10 +338,6 @@ class PolygonCanvas(QWidget):
         if action["action"] == "remove":
             self.polygons.append(action["polygon"])
 
-        elif action["action"] == "add":
-            if self.polygons and self.polygons[-1] == action["polygon"]:
-                self.polygons.pop()
-
         elif action["action"] == "cancel_current":
             self.current_polygon = action["polygon"]
 
@@ -338,7 +346,7 @@ class PolygonCanvas(QWidget):
 
 class PolygonAnnotatorWindow(QWidget):
     """
-    Main window: top area is the PolygonCanvas, bottombar contains Previous/Next buttons.
+    Main window: top area is the PolygonCanvas, bottom bar contains Previous/Next buttons.
     """
 
     def __init__(self, image_paths, loop):
@@ -412,7 +420,7 @@ class PolygonAnnotatorWindow(QWidget):
         main_layout.addLayout(finish_layout)
 
         self.setLayout(main_layout)
-        self.setWindowTitle("AOI Annotator (ctrl+Z = undo, ctrl+Y = redo)")
+        self.setWindowTitle("AOI Annotator (Ctrl+Z = undo, Ctrl+Y = redo)")
         self.showMaximized()  # show first
         self.raise_()
         self.activateWindow()
@@ -420,6 +428,8 @@ class PolygonAnnotatorWindow(QWidget):
         self.load_current_image()
 
     def finish_annotation(self):
+        """Keep the current image's polygons, including an unclosed one, and end annotation."""
+        self.canvas.commit_current_polygon()
         self.save_current_polygon()
         self.loop.quit()
         self.close_flag = True
@@ -436,7 +446,7 @@ class PolygonAnnotatorWindow(QWidget):
         if getattr(self, "close_flag", False):
             event.accept()
         else:
-            print("Window closed — exiting program.")
+            print("Window closed, exiting program.")
             QApplication.quit()
             sys.exit(0)
 
@@ -469,7 +479,8 @@ class PolygonAnnotatorWindow(QWidget):
         self.results[path] = self.canvas.get_polygon_image_coords()
 
     def change_image(self, delta):
-        """Save the current polygons then navigate to the adjacent image by delta."""
+        """Save the current polygons, including an unclosed one, then navigate to the adjacent image by delta."""
+        self.canvas.commit_current_polygon()
         self.save_current_polygon()
         self.index = max(0, min(len(self.image_paths) - 1, self.index + delta))
         self.load_current_image()
@@ -481,7 +492,7 @@ class PolygonAnnotatorWindow(QWidget):
 
         if ctrl and k == Qt.Key_Z:
             self.canvas.undo()
-            self.save_current_polygon()  # save immediately
+            self.save_current_polygon()
         elif ctrl and k == Qt.Key_Y:
             self.canvas.redo()
             self.save_current_polygon()
@@ -496,7 +507,10 @@ class PolygonAnnotatorWindow(QWidget):
 
 
 def annotate_images(image_paths):
-    """Launches GUI and returns {path: [[x,y], ...]} and line thickness"""
+    """Launch the AOI annotator, block until Finish, and return ({path: [polygon, ...]}, line_thickness).
+
+    Each polygon is a list of (x, y) tuples in image coordinates.
+    """
     if not image_paths:
         show_error_window(
             "No images were supplied for area-of-interest marking.",
@@ -514,18 +528,3 @@ def annotate_images(image_paths):
     loop.exec_()
 
     return win.results, win.canvas.line_thickness
-
-
-# Example usage
-if __name__ == "__main__":
-    folder = "path/to/images"
-    valid_exts = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp")
-    image_files = [
-        os.path.join(folder, f)
-        for f in sorted(os.listdir(folder))
-        if f.lower().endswith(valid_exts)
-    ]
-
-    polygons = annotate_images(image_files)
-    for path, poly in polygons.items():
-        print(path, poly)

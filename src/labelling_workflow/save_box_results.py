@@ -8,12 +8,38 @@ import numpy as np
 from utils import write_image
 
 
-def _write_image(path, image):
+def write_output_image(path, image):
     """Write an image, reporting failures instead of letting them pass silently."""
     if not write_image(path, image):
         print(f"Warning: failed to write {path}")
         return False
     return True
+
+
+def output_names(image_paths):
+    """Map each image path to a unique output file stem.
+
+    Every output is written as .png named after the source stem, so a.jpg and
+    a.png would overwrite each other's image and labels.  Stems shared by more
+    than one path get the source extension appended (a_jpg, a_png).
+    """
+    stems = [os.path.splitext(os.path.basename(p))[0] for p in image_paths]
+    names = {}
+    used = set()
+    for path, stem in zip(image_paths, stems):
+        if path in names:
+            continue
+        name = stem
+        if stems.count(stem) > 1:
+            ext = os.path.splitext(path)[1].lstrip(".").lower()
+            name = f"{stem}_{ext}" if ext else stem
+        candidate, n = name, 1
+        while candidate in used:
+            candidate = f"{name}_{n}"
+            n += 1
+        used.add(candidate)
+        names[path] = candidate
+    return names
 
 
 def save_box_results(
@@ -40,6 +66,7 @@ def save_box_results(
 
     box_vis_dir = os.path.join(output_dir, "box_visualizations")
     os.makedirs(box_vis_dir, exist_ok=True)
+    names = output_names(image_paths)
 
     for img_path in image_paths:
         base_img = masked_images_dict.get(img_path, None)
@@ -76,11 +103,8 @@ def save_box_results(
             print(f"{img_path}: no boxes, skipping.")
             continue
 
-        img_name = os.path.splitext(os.path.basename(img_path))[0]
+        img_name = names[img_path]
 
-        # --------------------------------------------------
-        # 1. Box visualization
-        # --------------------------------------------------
         box_vis = base_img.copy()
 
         for bx1, by1, bx2, by2 in valid_boxes:
@@ -89,17 +113,16 @@ def save_box_results(
             )
 
         box_img_path = os.path.join(box_vis_dir, f"{img_name}_boxes.png")
-        _write_image(box_img_path, box_vis)
+        write_output_image(box_img_path, box_vis)
 
-        # --------------------------------------------------
-        # 2. YOLO bounding-box dataset (full image coords)
-        # --------------------------------------------------
+        # YOLO labels: class x_center y_center width height, normalized to the
+        # full image.
         if save_yolo_dataset:
             yolo_dir = os.path.join(output_dir, "yolo_dataset")
             os.makedirs(yolo_dir, exist_ok=True)
 
             img_out_path = os.path.join(yolo_dir, f"{img_name}.png")
-            _write_image(img_out_path, base_img)
+            write_output_image(img_out_path, base_img)
 
             txt_path = os.path.join(yolo_dir, f"{img_name}.txt")
             with open(txt_path, "w") as f:

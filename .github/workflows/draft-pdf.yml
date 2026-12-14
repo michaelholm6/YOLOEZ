@@ -4,8 +4,8 @@ on:
     paths:
       - paper.md
       - paper.bib
-      - images/gui_main.png
-      - images/training_panel.png
+      - images/**
+      - .github/workflows/draft-pdf.yml
 
 jobs:
   paper:

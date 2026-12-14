@@ -6,6 +6,10 @@ import os
 import albumentations as A
 from utils import read_image, write_image
 
+# A polygon smaller than this many square pixels after augmentation is treated
+# as degenerate and dropped.
+MIN_POLYGON_AREA_PX = 1.0
+
 
 def build_transform(aug_dict, task):
     """Build an Albumentations Compose pipeline from a dict of enabled augmentation flags.
@@ -89,17 +93,25 @@ def detect_label_format(lbl_path):
 def augment_yolo_dataset(
     dataset_dir, aug_dict, output_dir, num_augments=1, task="segmentation"
 ):
-    """Copy dataset_dir to output_dir and append num_augments augmented variants of each image.
+    """Copy dataset_dir to output_dir and append num_augments augmented variants of each training image.
+
+    Only the train split is augmented.  The val split is copied unchanged, so
+    validation metrics (and the choice of best.pt) are measured on the original,
+    unseen images rather than on transformed copies of them.
 
     Args:
         dataset_dir: Root of a YOLO dataset with images/{train,val} and labels/{train,val} subdirs.
         aug_dict: Augmentation flags; passed to build_transform.
         output_dir: Destination root (same structure as dataset_dir).
-        num_augments: Number of augmented copies to produce per original image.
+        num_augments: Number of augmented copies to produce per original training image.
         task: "detection" or "segmentation"; controls which label format is transformed.
     """
-    exts = {".jpg", ".jpeg", ".png", ".bmp"}
+    exts = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
     transform = build_transform(aug_dict, task)
+    # With no augmentation selected every copy would be identical to its
+    # original, which only duplicates the training data.
+    if isinstance(transform, A.NoOp):
+        num_augments = 0
 
     for split in ["train", "val"]:
         img_in = os.path.join(dataset_dir, "images", split)
@@ -113,6 +125,9 @@ def augment_yolo_dataset(
         if not os.path.isdir(img_in) or not os.path.isdir(lbl_in):
             print(f"Skipping {split}: {img_in} or {lbl_in} does not exist.")
             continue
+
+        # Only train is augmented, so validation runs on the original images.
+        split_augments = num_augments if split == "train" else 0
 
         for fname in os.listdir(img_in):
             name, ext = os.path.splitext(fname)
@@ -155,23 +170,33 @@ def augment_yolo_dataset(
                         print(f"Skipping a label line with odd coords in {lbl_path}")
                         continue
 
+                    # A box line in a segmentation dataset would otherwise be
+                    # written as a 2-point polygon.
+                    if task != "detection" and len(coords) == 4:
+                        print(f"Skipping a box label line in {lbl_path}")
+                        continue
+
                     labels.append({"label": label, "coords": coords})
 
             write_image(os.path.join(img_out, fname), img)
             with open(os.path.join(lbl_out, name + ".txt"), "w") as f:
                 for l in labels:
                     f.write(
-                        f"{l['label']} "
+                        f"{int(l['label'])} "
                         + " ".join(f"{c:.6f}" for c in l["coords"])
                         + "\n"
                     )
 
-            for k in range(num_augments):
+            for k in range(split_augments):
                 if task == "detection":
                     bboxes, class_labels = [], []
 
                     for l in labels:
                         xc, yc, bw, bh = l["coords"]
+                        # Albumentations rejects a box with no width or height
+                        # and would abort the whole run.
+                        if bw <= 0 or bh <= 0:
+                            continue
                         x1 = (xc - bw / 2) * w
                         y1 = (yc - bh / 2) * h
                         x2 = (xc + bw / 2) * w
@@ -193,7 +218,7 @@ def augment_yolo_dataset(
                         bh = (y2 - y1) / aug_h
                         aug_labels.append({"label": cls, "coords": [xc, yc, bw, bh]})
 
-                else:  # segmentation
+                else:
                     polygons = []
                     for l in labels:
                         # len - 1: an odd coordinate count would otherwise run
@@ -216,14 +241,9 @@ def augment_yolo_dataset(
                         pts = out["keypoints"][idx : idx + n]
                         idx += n
 
-                        coords = []
-                        for x, y in pts:
-                            coords.extend(
-                                [
-                                    max(0.0, min(1.0, x / aug_w)),
-                                    max(0.0, min(1.0, y / aug_h)),
-                                ]
-                            )
+                        coords = _clamp_polygon(pts, aug_w, aug_h)
+                        if coords is None:
+                            continue
 
                         aug_labels.append({"label": l["label"], "coords": coords})
 
@@ -233,7 +253,38 @@ def augment_yolo_dataset(
                 with open(os.path.join(lbl_out, f"{name}_aug{k}.txt"), "w") as f:
                     for l in aug_labels:
                         f.write(
-                            f"{l['label']} "
+                            f"{int(l['label'])} "
                             + " ".join(f"{c:.6f}" for c in l["coords"])
                             + "\n"
                         )
+
+
+def _clamp_polygon(pts, width, height):
+    """Normalise augmented polygon points into [0, 1], or return None if degenerate.
+
+    A polygon that collapses to fewer than three distinct points or a
+    negligible area once clamped is no longer an outline of anything, and is
+    dropped rather than written as a label.  That covers a polygon the
+    transform moved entirely off one side of the image, which clamps onto the
+    border as a line.  Points outside the image are not a reason to drop on
+    their own: a polygon around the whole image has every point outside it.
+    """
+    if not pts:
+        return None
+
+    norm = [
+        (max(0.0, min(1.0, x / width)), max(0.0, min(1.0, y / height))) for x, y in pts
+    ]
+
+    # Rounded to the precision the label file is written with.
+    if len({(round(x, 6), round(y, 6)) for x, y in norm}) < 3:
+        return None
+
+    # Shoelace formula, scaled to pixels so the threshold is resolution aware.
+    area = 0.0
+    for (x1, y1), (x2, y2) in zip(norm, norm[1:] + norm[:1]):
+        area += x1 * y2 - x2 * y1
+    if abs(area) / 2 * width * height < MIN_POLYGON_AREA_PX:
+        return None
+
+    return [c for pt in norm for c in pt]

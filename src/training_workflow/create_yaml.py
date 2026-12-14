@@ -13,8 +13,10 @@ def create_yaml(dataset_path):
         "path": os.path.abspath(dataset_path),
         "train": "augmented_dataset/images/train",
         "val": "augmented_dataset/images/val",
+        # Every label is written with class 0, so the dataset has a single
+        # class.  Its name is what inference shows next to each result.
         "nc": 1,
-        "names": ["detection"],
+        "names": ["object"],
     }
 
     with open(yaml_file, "w") as f:

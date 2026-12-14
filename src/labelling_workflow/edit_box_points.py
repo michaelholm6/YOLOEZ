@@ -9,6 +9,11 @@ from utils import ensure_app, show_error_window
 from PyQt5.QtCore import Qt
 
 
+def _same_boxes(a, b):
+    """True when two box lists hold the same boxes in the same order."""
+    return len(a) == len(b) and all(np.array_equal(x, y) for x, y in zip(a, b))
+
+
 class BoundingBoxEditorView(QtWidgets.QGraphicsView):
     """
     Axis-aligned bounding box editor.
@@ -31,43 +36,49 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         """
         super().__init__(parent)
         self.image = image
-        self.boxes = (
-            [b.copy() for b in boxes] if boxes else []
-        )  # list of numpy arrays (4,1,2)
+        self.boxes = [b.copy() for b in boxes] if boxes else []
         self.selected_points = set()  # set of (box_idx, corner_idx)
         self.creating_box = False
-        self.first_corner = None  # store first click
-        self.box_start_point = None
+        self.first_corner = None
         self.rect_item = None
         self.v_guide = None
         self.h_guide = None
         self.undo_stack = []
         self.box_items = []  # QGraphicsPathItem
         self.corner_items = []
+        # One (signature, path_item, corner_items) entry per box, used to skip
+        # recreating items for boxes that have not changed.
+        self._item_groups = []
         self.redo_stack = []
+        self.moving_active = False
+        self.move_start_mouse_pos = None
+        self.boxes_original_for_move = None
+        self.drawing = False
+        self.lasso_points = []
+        self.lasso_item = None
 
         self.current_mode = "Selection"
         self.line_thickness = line_thickness
 
-        # Scene setup
         self.scene = QtWidgets.QGraphicsScene(self)
         self.pixmap_item = QtWidgets.QGraphicsPixmapItem()
+        # The image array the pixmap was last built from.  Converting a large
+        # image is far slower than redrawing the overlay, so the pixmap is only
+        # rebuilt when this no longer matches self.image.
+        self._pixmap_source = None
         self.scene.addItem(self.pixmap_item)
         PADDING = 5000
         self.scene.setSceneRect(-PADDING, -PADDING, 2 * PADDING, 2 * PADDING)
         self.setScene(self.scene)
 
-        # Rendering / interaction
         self.setRenderHint(QtGui.QPainter.Antialiasing)
         self.setDragMode(QtWidgets.QGraphicsView.NoDrag)
         self.setMouseTracking(True)
-        self.zoom = 0.001
         self.pan_active = False
         self.last_mouse_pos = None
         self.horizontalScrollBar().valueChanged.connect(self.viewport().update)
         self.verticalScrollBar().valueChanged.connect(self.viewport().update)
 
-        # initial render
         self.initial_fit_done = False
         # Once the user zooms, their scale is theirs to keep: a resize then
         # shows more or less of the scene instead of refitting under them.
@@ -76,15 +87,12 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
 
     def _reset_creation_visuals(self):
         """Remove the crosshair guides and temp rectangle, then reset creation-mode state flags."""
-        # remove guides
         self._remove_guides()
 
-        # remove temp rectangle
         if self.rect_item:
             self.scene.removeItem(self.rect_item)
             self.rect_item = None
 
-        # reset creation state
         self.creating_box = False
         self.first_corner = None
         self.current_mode = "Selection"
@@ -129,79 +137,131 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         self.h_guide.setLine(rect.left(), y, rect.right(), y)
 
     def _rebuild_box_items(self):
-        """Remove all existing box/corner scene items and redraw them from self.boxes."""
-        # Remove old items
-        for item in self.box_items + self.corner_items:
+        """Bring the box outline and corner handle scene items in line with self.boxes.
+
+        A box's items are recreated only when its corners or selected corners
+        differ from what was last drawn.  Moving a few boxes therefore leaves
+        every other box's items alone, which keeps redraws during drags fast.
+        """
+        selected_by_box = {}
+        for b_idx, corner_idx in self.selected_points:
+            selected_by_box.setdefault(b_idx, set()).add(corner_idx)
+
+        old_groups = self._item_groups
+        groups = []
+        for b_idx, box in enumerate(self.boxes):
+            selected = selected_by_box.get(b_idx, set())
+            signature = (
+                box.shape,
+                box.dtype.str,
+                box.tobytes(),
+                tuple(sorted(selected)),
+            )
+            if b_idx < len(old_groups):
+                if old_groups[b_idx][0] == signature:
+                    groups.append(old_groups[b_idx])
+                    continue
+                self._remove_item_group(old_groups[b_idx])
+            groups.append((signature,) + self._build_box_items(b_idx, box, selected))
+
+        for group in old_groups[len(self.boxes) :]:
+            self._remove_item_group(group)
+
+        self._item_groups = groups
+        self.box_items = [g[1] for g in groups if g[1] is not None]
+        self.corner_items = [item for g in groups for item in g[2]]
+
+    def _remove_item_group(self, group):
+        """Remove one box's outline and corner handles from the scene."""
+        _, path_item, corner_items = group
+        if path_item is not None:
+            self.scene.removeItem(path_item)
+        for item in corner_items:
             self.scene.removeItem(item)
 
-        self.box_items.clear()
-        self.corner_items.clear()
+    def _build_box_items(self, b_idx, box, selected):
+        """Add the outline and corner handles for one box to the scene.
 
-        for b_idx, box in enumerate(self.boxes):
-            pts = box.reshape((-1, 2))
-            if len(pts) != 4:
-                continue
+        Returns (path_item, corner_items); path_item is None for a malformed
+        box.  Items sharing a Z value stack in insertion order, so the Z value
+        is nudged by the box index to keep later boxes drawn over earlier ones
+        however the items were reused.
+        """
+        pts = box.reshape((-1, 2))
+        if len(pts) != 4:
+            return None, []
 
-            # ---- box outline ----
-            path = QtGui.QPainterPath()
-            path.moveTo(pts[0][0], pts[0][1])
-            for i in range(1, 4):
-                path.lineTo(pts[i][0], pts[i][1])
-            path.closeSubpath()
+        z_offset = b_idx * 1e-6
 
-            pen = QtGui.QPen(QtGui.QColor(255, 0, 0))
-            pen.setWidth(self.line_thickness)
-            pen.setCosmetic(True)  # screen-space thickness
+        path = QtGui.QPainterPath()
+        path.moveTo(pts[0][0], pts[0][1])
+        for i in range(1, 4):
+            path.lineTo(pts[i][0], pts[i][1])
+        path.closeSubpath()
 
-            path_item = QtWidgets.QGraphicsPathItem(path)
-            path_item.setPen(pen)
-            path_item.setZValue(10)
+        pen = QtGui.QPen(QtGui.QColor(255, 0, 0))
+        pen.setWidth(self.line_thickness)
+        pen.setCosmetic(True)  # screen-space thickness
 
-            self.scene.addItem(path_item)
-            self.box_items.append(path_item)
+        path_item = QtWidgets.QGraphicsPathItem(path)
+        path_item.setPen(pen)
+        path_item.setZValue(10 + z_offset)
 
-            # ---- corner points ----
-            for corner_idx, (x, y) in enumerate(pts):
-                # --- coloring logic preserved ---
-                if (b_idx, corner_idx) in self.selected_points:
-                    color = QtGui.QColor(255, 0, 0)  # selected
-                else:
-                    color = QtGui.QColor(0, 255, 0)  # normal
+        self.scene.addItem(path_item)
 
-                r = self.line_thickness * 2  # screen pixels
+        corner_items = []
+        for corner_idx, (x, y) in enumerate(pts):
+            if corner_idx in selected:
+                color = QtGui.QColor(255, 0, 0)
+            else:
+                color = QtGui.QColor(0, 255, 0)
 
-                item = QtWidgets.QGraphicsEllipseItem(-r, -r, 2 * r, 2 * r)
-                item.setPos(x, y)
-                item.setBrush(QtGui.QBrush(color))
-                item.setPen(QtGui.QPen(Qt.NoPen))
+            r = self.line_thickness * 2  # screen pixels
 
-                item.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
+            item = QtWidgets.QGraphicsEllipseItem(-r, -r, 2 * r, 2 * r)
+            item.setPos(x, y)
+            item.setBrush(QtGui.QBrush(color))
+            item.setPen(QtGui.QPen(Qt.NoPen))
 
-                item.setZValue(20)
+            item.setFlag(QtWidgets.QGraphicsItem.ItemIgnoresTransformations)
 
-                self.scene.addItem(item)
-                self.corner_items.append(item)
+            item.setZValue(20 + z_offset)
 
-    def update_display(self):
-        """Draw image and bounding boxes (with corner handles)."""
-        img = self.image.copy()
+            self.scene.addItem(item)
+            corner_items.append(item)
 
-        # Single-channel images reach the BGR888 path below as a 2-D array; the
-        # AOI canvas already handles greyscale, so accept it here too.
+        return path_item, corner_items
+
+    def _refresh_pixmap(self):
+        """Build the background pixmap from self.image and pad the scene around it."""
+        img = self.image
+
+        # Expand single-channel images to three channels for the BGR888 QImage.
         if img.ndim == 2:
             img = np.repeat(img[:, :, None], 3, axis=2)
+        img = np.ascontiguousarray(img)
 
         height, width, _ = img.shape
         qimage = QtGui.QImage(
             img.data, width, height, 3 * width, QtGui.QImage.Format_BGR888
         )
         self.pixmap_item.setPixmap(QtGui.QPixmap.fromImage(qimage))
+        self._pixmap_source = self.image
 
-        # Adjust scene rect
         PADDING = 5000
         scene_rect = self.pixmap_item.boundingRect()
         scene_rect = scene_rect.adjusted(-PADDING, -PADDING, PADDING, PADDING)
         self.scene.setSceneRect(scene_rect)
+
+    def update_display(self):
+        """Redraw the boxes and corner handles over the image.
+
+        The image pixmap is rebuilt only when self.image is a different array
+        from the one last drawn, so redraws during mouse moves touch only the
+        overlay items.
+        """
+        if self._pixmap_source is not self.image:
+            self._refresh_pixmap()
 
         if not self.initial_fit_done and not self.pixmap_item.pixmap().isNull():
             if self.viewport().width() > 1 and self.viewport().height() > 1:
@@ -229,7 +289,17 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         """Handle Ctrl+Z/Y (undo/redo), D (delete), Escape (cancel mode), C (create), M (move)."""
         k = event.key()
         ctrl = event.modifiers() & Qt.ControlModifier
-        # Undo
+
+        # While moving, every mouse move rebuilds the boxes from the pre-move
+        # snapshot, so an undo, redo, delete or new box would be overwritten
+        # by the next move.  These keys wait until the move is committed (M or
+        # a click) or cancelled (Esc).
+        if self.moving_active and (
+            k in (QtCore.Qt.Key_D, QtCore.Qt.Key_C)
+            or (ctrl and k in (QtCore.Qt.Key_Z, QtCore.Qt.Key_Y))
+        ):
+            return
+
         if ctrl and k == QtCore.Qt.Key_Z:
             if self.undo_stack:
                 self.redo_stack.append([b.copy() for b in self.boxes])
@@ -238,7 +308,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                 self.update_display()
             return
 
-        # Delete selected boxes (if any corner of a box is selected, delete whole box)
         if k == QtCore.Qt.Key_D:
             if not self.creating_box:
                 self.delete_selected_boxes()
@@ -261,20 +330,20 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                 self.update_display()
                 return
 
-            # 2. Cancel move operation
-            if getattr(self, "moving_active", False):
+            if self.moving_active:
+                self.boxes = [b.copy() for b in self.boxes_original_for_move]
                 self.moving_active = False
                 self.current_mode = "Selection"
-                self.boxes = [b.copy() for b in self.boxes_original_for_move]
+                self.move_start_mouse_pos = None
+                self.boxes_original_for_move = None
                 self.selected_points.clear()
                 self.update_display()
                 return
 
-            # 3. Cancel lasso drawing
-            if getattr(self, "drawing", False):
+            if self.drawing:
                 self.drawing = False
                 self.lasso_points = []
-                if hasattr(self, "lasso_item") and self.lasso_item:
+                if self.lasso_item:
                     self.scene.removeItem(self.lasso_item)
                     self.lasso_item = None
                 self.viewport().update()
@@ -284,28 +353,19 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
 
         if ctrl and (k == QtCore.Qt.Key_Y):
             if self.redo_stack:
-                self.undo_stack.append(
-                    [b.copy() for b in self.boxes]
-                )  # push current to undo
+                self.undo_stack.append([b.copy() for b in self.boxes])
                 self.boxes = self.redo_stack.pop()
                 self.selected_points.clear()
                 self.update_display()
             return
 
-        # Toggle creation mode 'C'
         if k == QtCore.Qt.Key_C:
             if self.creating_box:
-                # Cancel creation mode if entered but not used
-                self.creating_box = False
-                self.current_mode = "Selection"
-                self._remove_guides()
+                # Also clears first_corner, so re-entering creation mode starts
+                # a fresh box instead of finishing one whose preview is gone.
+                self._reset_creation_visuals()
                 self.viewport().update()
-                # Remove temp rect if exists
-                if self.rect_item:
-                    self.scene.removeItem(self.rect_item)
-                    self.rect_item = None
             else:
-                # Enter creation mode
                 self.creating_box = True
                 self.current_mode = "Box Creation"
                 self._create_guides()
@@ -317,60 +377,70 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                 self.viewport().update()
             return
 
-        # Toggle movement mode 'M'
         if k == QtCore.Qt.Key_M:
-            # Movement mode toggles on/off. When on, user can drag selected points / boxes.
-            # We use the same M semantics as contour editor: start movement snapshot.
             if self.creating_box:
                 return
-            if len(self.selected_points) == 0:
-                return
-            self.moving_active = not getattr(self, "moving_active", False)
             if self.moving_active:
+                # Leaving move mode never depends on the selection, so M always
+                # gets the user out even if the selection has emptied.
+                self._commit_move()
+                self.selected_points.clear()
+                self.update_display()
+            elif self.selected_points:
+                self.moving_active = True
                 self.current_mode = "Moving"
-                self.undo_stack.append([b.copy() for b in self.boxes])
                 cursor_pos = QtGui.QCursor.pos()
                 local_pos = self.mapFromGlobal(cursor_pos)
                 self.move_start_mouse_pos = self.mapToScene(local_pos)
                 self.boxes_original_for_move = [b.copy() for b in self.boxes]
-            else:
-                self.current_mode = "Selection"
-                self.move_start_mouse_pos = None
-                self.boxes_original_for_move = None
-                self.selected_points.clear()
             self.viewport().update()
             return
 
-        # Other keys pass to parent
         super().keyPressEvent(event)
+
+    def _commit_move(self):
+        """Leave move mode keeping the moved boxes.
+
+        The pre-move boxes go on the undo stack only when a box actually moved,
+        so entering and leaving move mode without moving leaves no empty undo
+        step behind.
+        """
+        original = self.boxes_original_for_move
+        if original is not None and not _same_boxes(original, self.boxes):
+            self.undo_stack.append([b.copy() for b in original])
+            self.redo_stack.clear()
+        self.moving_active = False
+        self.current_mode = "Selection"
+        self.move_start_mouse_pos = None
+        self.boxes_original_for_move = None
+
+    def _pan_to(self, pos):
+        """Scroll the view by the distance the mouse moved since the last pan event."""
+        delta = pos - self.last_mouse_pos
+        self.last_mouse_pos = pos
+        self.horizontalScrollBar().setValue(
+            self.horizontalScrollBar().value() - delta.x()
+        )
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+        self.viewport().update()
 
     def mousePressEvent(self, event):
         """Left-click starts box creation, lasso selection, or commits a move; right-click starts panning."""
         scene_pos = self.mapToScene(event.pos())
-        if (
-            getattr(self, "moving_active", False)
-            and event.button() == QtCore.Qt.LeftButton
-        ):
-            self.moving_active = False
-            self.current_mode = "Selection"
-            self.move_start_mouse_pos = None
-            self.boxes_original_for_move = None
+        if self.moving_active and event.button() == QtCore.Qt.LeftButton:
+            self._commit_move()
             self.viewport().update()
             return
         if event.button() == QtCore.Qt.LeftButton:
-            # If we are in creation mode, start rectangle creation on left press.
             if self.creating_box:
-                scene_pos = self.mapToScene(event.pos())
                 x, y = int(scene_pos.x()), int(scene_pos.y())
 
-                # --- Reject clicks outside image bounds ---
                 if not (0 <= x < self.image.shape[1] and 0 <= y < self.image.shape[0]):
                     return
                 if self.first_corner is None:
                     # First click: set starting corner
                     self.first_corner = scene_pos
                     self._remove_guides()
-                    # Add temporary rectangle
                     if self.rect_item:
                         self.scene.removeItem(self.rect_item)
                     rect = QtCore.QRectF(self.first_corner, self.first_corner)
@@ -385,7 +455,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                     x1, y1 = int(rectf.left()), int(rectf.top())
                     x2, y2 = int(rectf.right()), int(rectf.bottom())
 
-                    # --- If either corner is outside image, skip box creation ---
                     h, w = self.image.shape[:2]
                     if not (
                         0 <= x1 < w and 0 <= y1 < h and 0 <= x2 < w and 0 <= y2 < h
@@ -397,8 +466,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                         self.current_mode = "Selection"
                         self.update_display()
                         return
-                    x1, y1 = int(rectf.left()), int(rectf.top())
-                    x2, y2 = int(rectf.right()), int(rectf.bottom())
                     self.scene.removeItem(self.rect_item)
                     self.rect_item = None
                     # Create box corners: tl, tr, br, bl
@@ -415,14 +482,11 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                         ],
                         dtype=np.int32,
                     )
-                    # Only add if box is big enough
                     if abs(x2 - x1) >= 1 and abs(y2 - y1) >= 1:
                         self.undo_stack.append([b.copy() for b in self.boxes])
                         self.redo_stack.clear()
                         self.boxes.append(box)
-                    # self.creating_box = False
                     self.first_corner = None
-                    # self.current_mode = "Selection"
                     self.update_display()
                     if self.creating_box:
                         self._create_guides()
@@ -433,29 +497,14 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                         self._update_guides(scene_pos)
                 return
 
-            # If not creating, begin lasso-like drawing if not moving or panning
-            if not getattr(self, "moving_active", False):
-                # Begin lasso drawing (reuse drawing variable approach with polygon)
-                self.drawing = True
-                self.lasso_points = [scene_pos]
-                # remove any temporary rect
-                if self.rect_item:
-                    self.scene.removeItem(self.rect_item)
-                    self.rect_item = None
-                return
-
-            # If moving_active and left-click: start move (we already have move_start_mouse_pos set by key handler,
-            # but also allow click to set it here)
-            if getattr(self, "moving_active", False):
-                # record current position as start (if not already)
-                cursor_pos = QtGui.QCursor.pos()
-                local_pos = self.mapFromGlobal(cursor_pos)
-                self.move_start_mouse_pos = self.mapToScene(local_pos)
-                self.boxes_original_for_move = [b.copy() for b in self.boxes]
-                return
+            self.drawing = True
+            self.lasso_points = [scene_pos]
+            if self.rect_item:
+                self.scene.removeItem(self.rect_item)
+                self.rect_item = None
+            return
 
         elif event.button() == QtCore.Qt.RightButton:
-            # Start panning
             self.pan_active = True
             self.last_mouse_pos = event.pos()
             self.setCursor(QtCore.Qt.ClosedHandCursor)
@@ -465,52 +514,42 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
     def mouseMoveEvent(self, event):
         """Update the temp rectangle, lasso path, pan offset, or move delta as the mouse moves."""
         scene_pos = self.mapToScene(event.pos())
-        # Updating temporary rect when creating box
-        if self.creating_box and self.first_corner is None:
-            self._update_guides(scene_pos)
-        if self.creating_box and self.first_corner is not None:
-            if self.rect_item:
+        if self.creating_box:
+            # Panning works while placing either corner.  The scroll happens
+            # first so the guides or preview follow the scene point now under
+            # the cursor.
+            if self.pan_active:
+                self._pan_to(event.pos())
+                scene_pos = self.mapToScene(event.pos())
+            if self.first_corner is None:
+                self._update_guides(scene_pos)
+            elif self.rect_item:
                 rect = QtCore.QRectF(self.first_corner, scene_pos).normalized()
                 self.rect_item.setRect(rect)
-            return
+            if self.pan_active or self.first_corner is not None:
+                return
 
-        # Lasso drawing
-        if getattr(self, "drawing", False):
+        if self.drawing:
             self.lasso_points.append(scene_pos)
-            if hasattr(self, "lasso_item") and self.lasso_item:
-                self.scene.removeItem(self.lasso_item)
             polygon = QtGui.QPolygonF(self.lasso_points)
-            pen = QtGui.QPen(QtGui.QColor("red"))
-            pen.setWidth(self.line_thickness)
-            pen.setCosmetic(True)
-            self.lasso_item = self.scene.addPolygon(polygon, pen)
+            if self.lasso_item:
+                self.lasso_item.setPolygon(polygon)
+            else:
+                pen = QtGui.QPen(QtGui.QColor("red"))
+                pen.setWidth(self.line_thickness)
+                pen.setCosmetic(True)
+                self.lasso_item = self.scene.addPolygon(polygon, pen)
             return
 
-        # Panning
         if self.pan_active:
-            delta = event.pos() - self.last_mouse_pos
-            self.last_mouse_pos = event.pos()
-            self.horizontalScrollBar().setValue(
-                self.horizontalScrollBar().value() - delta.x()
-            )
-            self.verticalScrollBar().setValue(
-                self.verticalScrollBar().value() - delta.y()
-            )
-            self.viewport().update()
+            self._pan_to(event.pos())
             return
 
-        # Moving active (dragging selected corners / edges / boxes)
-        if (
-            getattr(self, "moving_active", False)
-            and getattr(self, "move_start_mouse_pos", None) is not None
-        ):
-            # compute delta
+        if self.moving_active and self.move_start_mouse_pos is not None:
             dx = scene_pos.x() - self.move_start_mouse_pos.x()
             dy = scene_pos.y() - self.move_start_mouse_pos.y()
-            # apply movement logic based on selection
-            self.boxes = [
-                b.copy() for b in self.boxes_original_for_move
-            ]  # reset snapshot
+            # Start from the snapshot each time so deltas do not accumulate.
+            self.boxes = [b.copy() for b in self.boxes_original_for_move]
             self._apply_move_delta(dx, dy)
             self.update_display()
             return
@@ -530,13 +569,17 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         # place lets a redo replace this image's boxes with the previous one's.
         self.redo_stack.clear()
 
-        # reset creation / movement state
         self.creating_box = False
         self.first_corner = None
         self.moving_active = False
+        self.move_start_mouse_pos = None
+        self.boxes_original_for_move = None
         self.current_mode = "Selection"
         self.user_zoomed = False
 
+        # Loading an image always rebuilds the pixmap, even when the caller
+        # passes the array that is already on screen.
+        self._pixmap_source = None
         self.update_display()
 
         if self.initial_fit_done:
@@ -561,14 +604,9 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                 self.selected_points.clear()
                 self.update_display()
 
-        # Finish lasso selection on left release
-        if (
-            hasattr(self, "drawing")
-            and self.drawing
-            and event.button() == QtCore.Qt.LeftButton
-        ):
+        if self.drawing and event.button() == QtCore.Qt.LeftButton:
             self.drawing = False
-            if hasattr(self, "lasso_item") and self.lasso_item:
+            if self.lasso_item:
                 polygon = QtGui.QPolygonF(self.lasso_points)
                 self.select_points_in_polygon(polygon)
                 self.scene.removeItem(self.lasso_item)
@@ -585,8 +623,10 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
     def wheelEvent(self, event):
         """Zoom in or out centered on the cursor position."""
         delta = event.angleDelta().y()
+        # A purely horizontal scroll has no vertical delta and must not zoom.
+        if delta == 0:
+            return
         zoom_factor = 1.2 if delta > 0 else 1 / 1.2
-        self.zoom *= zoom_factor
         self.user_zoomed = True
         self.scale(zoom_factor, zoom_factor)
 
@@ -626,11 +666,9 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
             return
         boxes_to_keep = []
         for idx, box in enumerate(self.boxes):
-            # if any selected point belongs to this box, skip it
             has_selected = any(bi == idx for (bi, ci) in self.selected_points)
             if not has_selected:
                 boxes_to_keep.append(box)
-        # save for undo
         self.undo_stack.append([b.copy() for b in self.boxes])
         self.redo_stack.clear()
         self.boxes = boxes_to_keep
@@ -646,9 +684,7 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         if not self.selected_points:
             return
 
-        # Helper to clamp coordinates optionally to image bounds (not required, but could be added)
         def clamp_point(x, y):
-            # keep inside image boundaries
             h, w = self.image.shape[:2]
             x_c = int(min(max(0, round(x)), w - 1))
             y_c = int(min(max(0, round(y)), h - 1))
@@ -690,8 +726,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
         retained = set()
 
         for b_idx, sel_corners in sel_map.items():
-            box = self.boxes[b_idx]  # reference after we reset to original snapshot
-            pts = box.reshape((-1, 2)).astype(float)  # use float for arithmetic
             orig_pts = (
                 self.boxes_original_for_move[b_idx].reshape((-1, 2)).astype(float)
             )
@@ -699,33 +733,30 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
             if len(sel_corners) == 1:
                 # Move one corner: that corner moves to new pos; adjacent corners adjust to keep axis-aligned
                 corner = sel_corners[0]
-                # indices of corners
                 # 0 tl, 1 tr, 2 br, 3 bl
                 opp = (corner + 2) % 4
 
-                # Move selected corner by dx/dy (proposed)
                 new_x = orig_pts[corner, 0] + dx
                 new_y = orig_pts[corner, 1] + dy
 
                 # Opposite corner stays fixed (orig_pts[opp])
                 ox, oy = orig_pts[opp]
 
-                # --- Prevent crossing: force the moved corner to stay on the same side of the opposite corner ---
+                # Prevent crossing: force the moved corner to stay on the same side of the opposite corner.
                 # For left-side corners (0,3) ensure new_x <= ox - min_size
                 # For right-side corners (1,2) ensure new_x >= ox + min_size
-                if corner in (0, 3):  # left side
+                if corner in (0, 3):
                     new_x = min(new_x, ox - min_size)
-                else:  # right side
+                else:
                     new_x = max(new_x, ox + min_size)
 
                 # For top corners (0,1) ensure new_y <= oy - min_size
                 # For bottom corners (2,3) ensure new_y >= oy + min_size
-                if corner in (0, 1):  # top
+                if corner in (0, 1):
                     new_y = min(new_y, oy - min_size)
-                else:  # bottom
+                else:
                     new_y = max(new_y, oy + min_size)
 
-                # Determine new rectangle bounds by combining moved corner and opposite corner
                 x_min = min(new_x, ox)
                 x_max = max(new_x, ox)
                 y_min = min(new_y, oy)
@@ -736,12 +767,11 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                     [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]]
                 )
 
-                # Write back (clamped to ints and image bounds)
                 for i in range(4):
                     xi, yi = clamp_point(new_pts[i, 0], new_pts[i, 1])
                     self.boxes[b_idx][i][0] = [xi, yi]
 
-                # keep the same logical corner selected (it cannot flip now)
+                # The corner cannot flip, so the same logical corner stays selected.
                 retained.add((b_idx, corner))
 
             elif len(sel_corners) == 2:
@@ -752,13 +782,10 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                     edge_indices = sorted([c0, c1])
                     # For top or bottom edge (indices 0&1 or 2&3) move vertically only
                     if set(edge_indices) == {0, 1} or set(edge_indices) == {2, 3}:
-                        # vertical move only: compute dy from original average of those corners
                         new_y0 = orig_pts[c0, 1] + dy
                         new_y1 = orig_pts[c1, 1] + dy
-                        # use the average proposed y for edge
                         proposed_y = 0.5 * (new_y0 + new_y1)
 
-                        # Determine opposite edge y (if moving top edge opposite is bottom edge y)
                         if set(edge_indices) == {0, 1}:
                             opposite_y = orig_pts[2, 1]  # bottom edge y
                             # can't move below (opposite_y - min_size)
@@ -768,18 +795,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                             # can't move above (opposite_y + min_size)
                             proposed_y = max(proposed_y, opposite_y + min_size)
 
-                        # Build new corners using min/max logic with clamped proposed_y
-                        y_min = (
-                            proposed_y
-                            if set(edge_indices) == {0, 1}
-                            else orig_pts[0, 1]
-                        )
-                        y_max = (
-                            proposed_y
-                            if set(edge_indices) == {2, 3}
-                            else orig_pts[2, 1]
-                        )
-                        # Simpler: recompute extents from moved edge & opposite edge
                         if set(edge_indices) == {0, 1}:
                             y_min = proposed_y
                             y_max = orig_pts[2, 1]
@@ -802,7 +817,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                             xi, yi = clamp_point(new_pts[i, 0], new_pts[i, 1])
                             self.boxes[b_idx][i][0] = [xi, yi]
 
-                        # keep same two corners selected
                         retained.update({(b_idx, c0), (b_idx, c1)})
 
                     else:
@@ -811,7 +825,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                         new_x1 = orig_pts[c1, 0] + dx
                         proposed_x = 0.5 * (new_x0 + new_x1)
 
-                        # Determine opposite edge x
                         if set(edge_indices) == {1, 2}:  # right edge moving
                             opposite_x = orig_pts[3, 0]  # left edge x
                             # can't move left of (opposite_x + min_size)
@@ -823,17 +836,6 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
 
                         y0 = orig_pts[c0, 1]
                         y1 = orig_pts[c1, 1]
-                        x_min = (
-                            proposed_x
-                            if set(edge_indices) == {0, 3}
-                            else orig_pts[0, 0]
-                        )
-                        x_max = (
-                            proposed_x
-                            if set(edge_indices) == {1, 2}
-                            else orig_pts[1, 0]
-                        )
-                        # Simpler: reconstruct with clamped proposed_x and original opposite edge x
                         if set(edge_indices) == {1, 2}:
                             x_min = orig_pts[0, 0]
                             x_max = proposed_x
@@ -860,13 +862,12 @@ class BoundingBoxEditorView(QtWidgets.QGraphicsView):
                     translate_whole_box(b_idx, orig_pts)
                     retained.update((b_idx, c) for c in sel_corners)
             else:
-                # Any other selection (3 or 4 corners or corners across different boxes) -> translate entire box
+                # Three or four corners selected -> translate entire box
                 translate_whole_box(b_idx, orig_pts)
                 retained.update((b_idx, c) for c in sel_corners)
 
         if retained:
             self.selected_points = retained
-        self.redo_stack.clear()
 
 
 class MultiImageBoxEditor(QtWidgets.QWidget):
@@ -892,11 +893,9 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
         self.results = {}  # user edits only
         self.undo_stacks = {key: [] for key in self.image_keys}
 
-        # Layouts
         self.layout = QtWidgets.QVBoxLayout(self)
         self.button_layout = QtWidgets.QHBoxLayout()
 
-        # Navigation buttons
         self.prev_btn = QtWidgets.QPushButton("◀ Previous")
         self.next_btn = QtWidgets.QPushButton("Next ▶")
         self.prev_btn.clicked.connect(lambda: self.change_image(-1))
@@ -921,11 +920,9 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
         finish_layout = QtWidgets.QHBoxLayout()
         finish_layout.addWidget(self.finish_btn, stretch=1)
 
-        # Status label
         self.status_label = QtWidgets.QLabel("")
         self.status_label.setAlignment(QtCore.Qt.AlignCenter)
 
-        # Add button layout and status label to main layout
         self.layout.addWidget(self.status_label)
         self.layout.addLayout(self.button_layout)
         self.layout.addLayout(finish_layout)
@@ -943,8 +940,8 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
         self.showMaximized()
 
         def focus_window():
-            self.raise_()  # bring window to top
-            self.activateWindow()  # make it the active window
+            self.raise_()
+            self.activateWindow()
             self.setFocus(QtCore.Qt.ActiveWindowFocusReason)
 
         QtCore.QTimer.singleShot(0, focus_window)
@@ -958,7 +955,6 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
 
     def finish_editing(self):
         """Save the current image's boxes, quit the local event loop, and close the window."""
-        # Save current image boxes before exiting
         key = self.image_keys[self.index]
         self.results[key] = self.editor_view.get_edited_boxes()
         self.undo_stacks[key] = list(self.editor_view.undo_stack)
@@ -968,13 +964,13 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
         self.close()
 
     def closeEvent(self, event):
-        """Called when the window is closed"""
+        """Called when the window is closed."""
         if getattr(self, "close_flag", False):
-            # Finish button triggered — just close window, do not exit program
+            # Closed by the Finish button: close the window without exiting the program.
             event.accept()
         else:
-            # User clicked X — fully exit program
-            print("Window closed — exiting program.")
+            # Closed by the user with the X button: exit the program.
+            print("Window closed, exiting program.")
             QtWidgets.QApplication.quit()
             sys.exit(0)
 
@@ -987,7 +983,6 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
             show_error_window(f"Error: Image at key '{key}' is None.")
             return
 
-        # Save current image edits
         if hasattr(self, "_has_loaded_once") and self._has_loaded_once:
             prev_key = self.image_keys[self.index]
             self.results[prev_key] = self.editor_view.get_edited_boxes()
@@ -1006,7 +1001,6 @@ class MultiImageBoxEditor(QtWidgets.QWidget):
 
         self.editor_view.set_image(img, boxes=boxes_copy, center=True, refocus=True)
 
-        # Restore undo stack
         self.editor_view.undo_stack = list(self.undo_stacks.get(key, []))
 
         self.index = idx
@@ -1061,7 +1055,7 @@ def run_box_editor(cropped_images, line_thickness=2, initial_boxes=None):
         cropped_images, loop, line_thickness=line_thickness, initial_boxes=initial_boxes
     )
     editor_widget.setWindowTitle(
-        "Multi-Image Bounding Box Editor (C=Create Box, D=Delete, ctrl+Z=Undo, ctrl+Y=redo, M=Move, esc=Return to Selection)"
+        "Multi-Image Bounding Box Editor (C=Create Box, D=Delete, Ctrl+Z=Undo, Ctrl+Y=Redo, M=Move, Esc=Return to Selection)"
     )
 
     loop.exec_()
