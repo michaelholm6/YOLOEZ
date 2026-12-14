@@ -1,6 +1,10 @@
 name: Draft PDF
 on:
   push:
+    # Listing branches stops release tag pushes from triggering this workflow,
+    # where the commit step would fail on a detached HEAD.
+    branches:
+      - '**'
     paths:
       - paper.md
       - paper.bib

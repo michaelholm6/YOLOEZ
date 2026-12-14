@@ -36,22 +36,22 @@ State-of-the-art object detection and segmentation models have become accessible
 
 The tools most relevant to YOLOEZ fall into four categories, summarized in Table 1.
 
-**Annotation-only tools:** CVAT [@cvat2022] and LabelImg [@tzutalin2015labelimg] support YOLO-format label exporting but offer no training or inference; LabelImg is limited to bounding boxes and has been archived since 2024. LabelMe [@wada2024labelme] also offers no training or inference and supports polygon annotation, but exports to VOC or COCO format rather than YOLO directly. Label Studio [@labelstudio2020] adds broader ML-backend integration but requires a running server.
+**Annotation-only tools:** CVAT [@cvat2022] and LabelImg [@tzutalin2015labelimg] support YOLO-format label exporting but offer no model training; LabelImg is limited to bounding boxes and has been archived since 2024. LabelMe [@wada2024labelme] also offers no model training and supports polygon annotation, but its open-source version exports to VOC or COCO format rather than YOLO directly. CVAT and LabelMe can run pretrained models to assist annotation, but neither trains models. Label Studio [@labelstudio2020] can connect to a separately hosted machine learning backend for pre-annotation and, for some models, retraining, but requires a running server.
 
-**Cloud platforms:** Roboflow [@dwyer2026roboflow] and Ultralytics Platform (formerly Ultralytics HUB) [@ultralyticshub] offer end-to-end pipelines but require an account and process data on external servers. As of October 2026, Roboflow's free tier keeps projects private by default and includes model weight download. Roboflow's open-source Inference framework can run trained models on the user's own hardware, but this requires installing and configuring an inference server (typically through Docker and a command-line tool, or a native desktop app on Windows and macOS) and writing code to query it, so it demands considerable technical knowledge. Only inference can be self-hosted this way, labeling and training are still performed on Roboflow's servers.
+**Cloud platforms:** Roboflow [@dwyer2026roboflow] and Ultralytics Platform (formerly Ultralytics HUB) [@ultralyticshub] offer end-to-end pipelines but require an account and process data on external servers. As of December 2026, Roboflow's free tier supports private projects (new projects default to public) and allows model weight download for supported models. Roboflow's open-source Inference framework can run trained models on the user's own hardware, but this requires installing and configuring an inference server (typically through Docker and a command-line tool, or a native desktop app on Windows and macOS) and writing code to query it, so it demands considerable technical knowledge. Only inference can be self-hosted this way; outside custom Enterprise deployments, labeling and training are performed on Roboflow's servers.
 
-**Browser-based tools:** Google Teachable Machine [@teachablemachine] trains models client-side, so data stays on the user's device, but supports only whole-image, audio, or pose classification, not object localization or segmentation. Microsoft Custom Vision [@customvision] processes data on Azure servers; Microsoft has announced its retirement, recommending migration by September 2026 ahead of full shutdown in September 2028.
+**Browser-based tools:** Google Teachable Machine [@teachablemachine] trains models client-side, so data stays on the user's device, but supports only whole-image, audio, or pose classification, not object localization or segmentation. Microsoft Custom Vision [@customvision] processes data on Azure servers; Microsoft has announced its retirement, recommending that customers plan their transition by September 2026 ahead of full shutdown in September 2028.
 
 **CLI and scripting tools:** The Ultralytics Python package and CLI [@Jocher_Ultralytics_YOLO_2023] provide complete control without writing Python code, but still require comfort with package installation and manual dataset preparation.
 
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | Tool                     | Local          | No-code  | Label    | Train    | Infer    | Segment  |
 +==========================+================+==========+==========+==========+==========+==========+
-| CVAT                     | Yes            | Yes      | Yes      | No       | No       | Yes      |
+| CVAT                     | Yes            | Yes      | Yes      | No       | Assist   | Yes      |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | LabelImg                 | Yes            | Yes      | Yes      | No       | No       | No       |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
-| Label Studio             | Self-hosted    | Yes      | Yes      | No       | No       | Yes      |
+| Label Studio             | Self-hosted    | Yes      | Yes      | External | External | Yes      |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | Roboflow                 | Infer only     | Yes      | Yes      | Yes      | Yes      | Yes      |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
@@ -59,14 +59,14 @@ The tools most relevant to YOLOEZ fall into four categories, summarized in Table
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | Teachable Machine        | Yes            | Yes      | Yes      | Yes      | Yes      | No       |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
-| Custom Vision            | No             | Yes      | Yes      | Yes      | Yes      | No       |
+| Custom Vision            | Infer only     | Yes      | Yes      | Yes      | Yes      | No       |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | Ultralytics CLI          | Yes            | No       | No       | Yes      | Yes      | Yes      |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 | **YOLOEZ**               | **Yes**        | **Yes**  | **Yes**  | **Yes**  | **Yes**  | **Yes**  |
 +--------------------------+----------------+----------+----------+----------+----------+----------+
 
-Table: Comparison of tools relevant to YOLOEZ. \label{tab:comparison}
+Table: Comparison of tools relevant to YOLOEZ. "Assist" means pretrained models can be run only to pre-annotate data; "External" means the capability requires a separately hosted machine learning backend. \label{tab:comparison}
 
 CVAT and Label Studio are server-based web applications; adding a local, no-code training workflow would mean reworking their client-server architecture. LabelMe's lightweight desktop design is architecturally closer to YOLOEZ but has no infrastructure for managing training runs. To our knowledge, before YOLOEZ, no existing tool combines a fully local, no-code, end-to-end labeling, training, and inference workflow with segmentation support.
 
